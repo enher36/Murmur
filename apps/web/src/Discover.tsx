@@ -1,3 +1,4 @@
+import { useShell } from "./mobile";
 import { useMemo, useState } from "react";
 import { ArrowLeft, Captions, Play, Search } from "lucide-react";
 import type { DiscoverDetail, DiscoverPage } from "@murmur/shared";
@@ -34,7 +35,7 @@ function Detail({ code, admin, query }: Props) {
   const dir = useMemo(() => w && directory(w, w.tracks), [w]);
   if (!w || !dir) return placeholder;
   return <>
-    <a className="mb-6" href={"#discover" + (query ? "?" + query : "")}><ArrowLeft /> 在线发现</a>
+    <a className="mb-6 discover-back" href={"#discover" + (query ? "?" + query : "")}><ArrowLeft /> 在线发现</a>
     <section className="detail">
       <Cover id={w.code} path={relativePath(w.coverPath)} />
       <div>
@@ -68,6 +69,9 @@ export function Discover(props: Props) {
 function Browse({ query }: { query: string }) {
   const params = new URLSearchParams(query);
   const [q, set] = useState(params.get("q") ?? "");
+  const shell = useShell();
+  const order = params.get("order") ?? (params.get("q") ? "dl_count" : "release");
+  const asc = params.get("sort")==="asc";
   const subtitle = params.get("subtitle") === "1";
   const { value, placeholder } = useData<DiscoverPage>(endpoint + "?" + params);
   function change(key: string, next: string) {
@@ -79,12 +83,12 @@ function Browse({ query }: { query: string }) {
   }
   return <>
     <h1>在线发现 <span>ASMR.one</span></h1>
-    <form className="row filters mb-6 discovery-filters"
+    <form className={shell ? "capsule" : "row filters mb-6 discovery-filters"}
       onSubmit={e => { e.preventDefault(); change("page", "1"); }}>
       <input type="search" aria-label="搜索在线作品" placeholder="关键词、$va:声优$ 或 $tag:标签$"
         maxLength={512} value={q} onChange={e => set(e.target.value)} />
       <button aria-label="搜索"><Search /></button>
-      <Select aria-label="排序" value={params.get("order") ?? (params.get("q") ? "dl_count" : "release")}
+      {!shell && <><Select aria-label="排序" value={params.get("order") ?? (params.get("q") ? "dl_count" : "release")}
         onChange={v => change("order", v)}>
         {Object.entries(orders).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </Select>
@@ -92,8 +96,14 @@ function Browse({ query }: { query: string }) {
         <option value="desc">降序</option><option value="asc">升序</option>
       </Select>
       <button type="button" className="subtitle-pill" aria-pressed={subtitle}
-        onClick={() => change("subtitle", subtitle ? "0" : "1")}><Captions />仅看带字幕</button>
+        onClick={() => change("subtitle", subtitle ? "0" : "1")}><Captions />仅看带字幕</button></>}
     </form>
+    {shell && <div className="chips">
+      <button aria-pressed={subtitle} onClick={()=>change("subtitle",subtitle?"0":"1")}>仅看字幕</button>
+      {[["dl_count","热门"],["release","最新"],["rate_average_2dp","评分"],["random","随机"],["create_date","入库"]].map(([key,label])=>
+        <button key={key} aria-pressed={order===key} onClick={()=>change("order",key)}>{label}</button>)}
+      <button aria-label={asc?"升序":"降序"} onClick={()=>change("sort",asc?"desc":"asc")}>{asc?"↑":"↓"}</button>
+    </div>}
     {placeholder}
     {value && <>
       {!value.items.length && <p>没有找到匹配的作品</p>}

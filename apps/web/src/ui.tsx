@@ -1,3 +1,4 @@
+import { usePullDown, useShell } from "./mobile";
 import { Children, isValidElement, useId, useLayoutEffect, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, X, AudioLines } from "lucide-react";
 import { api, media, release, report } from "./api";
@@ -78,6 +79,8 @@ export function Modal({
   children: ReactNode;
   title: string;
 }) {
+  const shell = useShell();
+  const pull = usePullDown(close);
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
   return (
@@ -87,9 +90,9 @@ export function Modal({
       if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close();
     }}>
       <Toast modal />
-      <div className="row">
+      <div className="row sheet-head" {...(shell ? pull : {})}>
         <h2 className="grow">{title}</h2>
-        <button aria-label="关闭" onClick={close}>
+        <button type="button" aria-label="关闭" onClick={close}>
           <X />
         </button>
       </div>

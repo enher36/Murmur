@@ -1,6 +1,7 @@
-import { isMobile } from "./mobile";
+import { Me, MobileNav } from "./Shell";
+import { useShell, syncStatusBar, isMobile } from "./mobile";
 import { clearDesktop, configureDesktop, isDesktop } from "./desktop";
-import { useState, useEffect } from "react";
+import { useLayoutEffect, useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { switchTheme } from "./theme";
@@ -17,8 +18,8 @@ import { Action, Accordion, SegmentedTabs, Toast, Skeleton } from "./ui";
 import "./style.css";
 
 function Connection() {
-  return (
-    <Accordion title="服务器与认证" defaultOpen={isMobile() && !base}>
+  const shell = useShell();
+  const form = (
       <form
         className="stack mt-4"
         onSubmit={(e) => {
@@ -43,17 +44,22 @@ function Connection() {
         }}
       >
         <label>
-          {isMobile() ? "Murmur 服务器地址" : "Server Base URL"}
-          <input type="url" name="url" defaultValue={base} required={isMobile()} placeholder={isMobile() ? "https://your-server 或 http://192.168.1.2:3000" : "留空使用当前站点"} />
+          {shell ? "Murmur 服务器地址" : "Server Base URL"}
+          <input type="url" name="url" defaultValue={base} required={isMobile()} placeholder={shell ? "http://192.168.1.2:3000" : "留空使用当前站点"} />
         </label>
+        {shell && <button type="button" className="example" onClick={e=>{
+          const input = e.currentTarget.form!.elements.namedItem("url") as HTMLInputElement;
+          input.value="http://192.168.1.2:3000";
+          input.focus();
+        }}>填入局域网示例</button>}
         <label>
           <input type="checkbox" name="bearer" defaultChecked={bearer} disabled={isDesktop() || isMobile()} /> 使用 Bearer 模式
         </label>
         <small>跨域需要服务端允许当前来源。Bearer 令牌只保存在内存中，刷新后需重新登录。</small>
-        <button>保存并重新加载</button>
+        <button className={shell && !base && isMobile() ? "primary" : ""}>保存并重新加载</button>
       </form>
-    </Accordion>
   );
+  return shell ? form : <Accordion title="服务器与认证">{form}</Accordion>;
 }
 function AuthPage({ setup, login }: { setup: boolean; login: (u: User) => void }) {
   const [first, set] = useState(setup),
@@ -136,8 +142,14 @@ const logo = (
 const root = document.documentElement;
 root.dataset.theme = localStorage.getItem("theme") === "light" ? "light" : "dark";
 
+if (isMobile()) root.dataset.mobile = "true";
+history.replaceState({...history.state, murmurEntry:true}, "");
+
 function App() {
+  const shell = useShell();
+  useLayoutEffect(()=>{root.toggleAttribute("data-shell", shell)},[shell]);
   const [theme, changeTheme] = useState(root.dataset.theme!);
+  useEffect(()=>syncStatusBar(theme),[theme]);
   const appearance = <SegmentedTabs label="外观" items={["深色", "浅色"]}
     value={theme === "dark" ? "深色" : "浅色"} onChange={(item, button) => {
       const next = item === "深色" ? "dark" : "light";
@@ -180,6 +192,7 @@ function App() {
     }
     init().catch((e) => fail(String(e)));
     const change = () => {
+      if (!history.state?.murmurEntry) history.replaceState({murmurEntry:true,murmurBack:true},"");
       route(location.hash);
       window.scrollTo(0, 0);
     };
@@ -190,6 +203,11 @@ function App() {
       window.removeEventListener("expired", clear);
     };
   }, []);
+  async function logout() {
+    await player.save();
+    await api("/auth/logout", "POST");
+    clear();
+  }
   if (!user)
     return (
       <div className="auth">
@@ -211,7 +229,7 @@ function App() {
     );
   return (
     <>
-      <nav aria-label="主导航">
+      {shell ? <MobileNav page={page} id={id}/> : <nav aria-label="主导航">
         {logo}
         {nav
           .filter(([key]) => key !== "admin" || admin)
@@ -226,9 +244,9 @@ function App() {
             </a>
           ))}
         {appearance}
-      </nav>
+      </nav>}
       <main key={hash}>
-        {page === "discover" ? (
+        {page === "me" ? <Me login={user.login} admin={admin} server={base || location.origin} appearance={appearance} logout={logout}/> : page === "discover" ? (
           <Discover code={id} query={query} admin={admin} />
         ) : page === "library" || page === "favorites" ? (
           <Library query={query} favorites={page === "favorites"} />
@@ -244,15 +262,7 @@ function App() {
             <h2>
               {user.login} · {admin ? "管理员" : "用户"}
             </h2>
-            <Action
-              run={async () => {
-                await player.save();
-                await api("/auth/logout", "POST");
-                clear();
-              }}
-            >
-              退出登录
-            </Action>
+            <Action run={logout}>退出登录</Action>
             <Connection />
           </>
         ) : (

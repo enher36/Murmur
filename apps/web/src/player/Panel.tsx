@@ -1,3 +1,4 @@
+import { useShell, usePullDown } from "../mobile";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AsrControl, latest, generatedSource } from "../AsrControl";
 import type { Cues } from "@murmur/shared";
@@ -8,10 +9,10 @@ import {
   SkipForward,
   ChevronDown,
   ChevronUp,
-
+  Captions, AudioLines, Moon, ListMusic, Heart,
 } from "lucide-react";
-import { time } from "../api";
-import { Select, SegmentedTabs, Action, Cover, useData } from "../ui";
+import { api, time } from "../api";
+import { Modal, Select, SegmentedTabs, Action, Cover, useData } from "../ui";
 import { player as p, type Song } from "./engine";
 import { presets } from "./effects";
 import { cueIndex } from "./logic";
@@ -277,16 +278,99 @@ function Sleep() {
     </>
   );
 }
+function Rate() {
+  return <Select
+    aria-label="倍速"
+    value={p.rate}
+    onChange={(value) => {
+      p.rate = p.audio.playbackRate = +value;
+      p.changed();
+    }}
+  >
+    {[0.5, 0.75, 1, 1.1, 1.25, 1.5, 1.75, 2].map((v) => (
+      <option value={v} key={v}>
+        {v}×
+      </option>
+    ))}
+  </Select>;
+}
+
+const tools = [["字幕",Captions],["音效",AudioLines],["助眠",Moon],["队列",ListMusic]] as const;
+type Drawer = Exclude<typeof tools[number][0],"字幕">;
+
+export function PlayerDrawer({name,close}:{name:Drawer;close:()=>void}) {
+  return <Modal title={name} close={close}>
+    {name==="音效" ? <><div className="row mb-4">播放倍速<Rate/></div><Sound/></> :
+      name==="助眠" ? <Sleep/> : p.queue.map((item,i)=>
+        <button key={i} className="queue-row" aria-current={i===p.index}
+          onClick={()=>{p.start(p.queue,i);close()}}>{i+1}　{item.track.title}</button>)}
+  </Modal>;
+}
+
+export function Stage({song,lyrics}:{song:Song;lyrics:boolean}) {
+  const {work,track} = song;
+  const artist = work.vas.map(v=>v.name).join("、") ||
+    (!song.ephemeral && song.work.circles.map(c=>c.name).join("、")) || work.title;
+  return <div className={lyrics?"stage lyrics":"stage artwork"}>
+    <div className="identity">
+      <Cover id={work.id} path={song.coverPath}/>
+      <div className="metadata">
+        <span><strong>{track.title}</strong><small>{artist}</small></span>
+        {!song.ephemeral && <Action run={async()=>{
+          const next = !song.work.favorite;
+          await api("/me/favorites/"+work.id,next?"PUT":"DELETE");
+          song.work.favorite=next;
+          p.changed();
+        }}><Heart aria-label={song.work.favorite?"取消收藏":"收藏"} className={song.work.favorite?"favorite fill-current":""}/></Action>}
+      </div>
+    </div>
+    {lyrics && <div className="transcript"><Transcript key={track.id} song={song} visible/></div>}
+  </div>;
+}
+
+export function MobilePlayer({song,open,expand,status}:{song:Song;open:boolean;expand:(v:boolean)=>void;status:string}) {
+  const [lyrics,toggle] = useState(false);
+  const [drawer,show] = useState<Drawer>();
+  const close = ()=>{show(undefined);expand(false)};
+  const pull = usePullDown(close);
+  const {audio,queue,index} = p;
+  useEffect(()=>{ if (!open) show(undefined) },[open]);
+  if (!open) return <footer className="mini" onClick={()=>expand(true)}>
+    <button className="identity" aria-label="展开播放器">
+      <Cover id={song.work.id} path={song.coverPath}/>
+      <span><strong>{song.track.title}</strong><small>{status} · {song.work.title}</small></span>
+    </button>
+    <button aria-label={audio.paused?"播放":"暂停"} onClick={e=>{e.stopPropagation();p.toggle()}}>
+      {audio.paused?<Play/>:<Pause/>}
+    </button>
+    <button aria-label="下一曲" disabled={!queue[index+1]} onClick={e=>{e.stopPropagation();p.skip(1)}}><SkipForward/></button>
+    <i style={{width:Math.min(100,100*audio.currentTime/(audio.duration||Infinity))+"%"}}/>
+  </footer>;
+  return <footer className="expanded native-player" data-playing={p.state==="playing"}>
+    <div className="player-head" {...pull}><button aria-label="收起" onClick={close}><ChevronDown/></button>
+      <strong>{song.work.title}</strong></div>
+    <div className="scene" {...(lyrics?{}:pull)}><Stage song={song} lyrics={lyrics}/></div>
+    <div className="transport"><Controls/></div>
+    <div className="tool-row">{tools.map(([name,Icon])=>
+      <button key={name} aria-pressed={name==="字幕"?lyrics:drawer===name}
+        onClick={()=>name==="字幕"?toggle(!lyrics):show(name)}>
+        <Icon/>{name}{name==="助眠" && !!(p.deadline || p.stopAfter) && <i className="vm-beacon"/>}
+      </button>)}</div>
+    {drawer && <PlayerDrawer name={drawer} close={()=>show(undefined)}/>}
+  </footer>;
+}
+
 export function Panel() {
+  const shell = useShell();
   useSyncExternalStore(p.subscribe, p.snapshot);
   const [open, expand] = useState(false),
     [tab, select] = useState("同步字幕");
   useEffect(() => {
-    if (!open) return;
+    if (!open || !p.song) return;
     const key = (e: KeyboardEvent) => {
-      if (!e.defaultPrevented && e.key === "Escape") expand(false);
+      if (!document.querySelector("dialog[open]") && !e.defaultPrevented && e.key === "Escape") expand(false);
     };
-    const background = document.querySelectorAll<HTMLElement>("main, nav");
+    const background = document.querySelectorAll<HTMLElement>("main, nav, .mobile-head");
     background.forEach(el => el.inert = true);
     document.body.style.overflow = "hidden";
     window.addEventListener("keydown", key);
@@ -295,7 +379,7 @@ export function Panel() {
       document.body.style.overflow = "";
       window.removeEventListener("keydown", key);
     };
-  }, [open]);
+  }, [open,shell,!!p.song]);
   const song = p.song;
   if (!song) return null;
   const { work, track } = song;
@@ -311,7 +395,7 @@ export function Panel() {
   };
   return (
     <>
-      <footer data-playing={p.state === "playing"} className={open ? "expanded" : ""}>
+      {shell ? <MobilePlayer song={song} open={open} expand={expand} status={states[p.state]}/> : <footer data-playing={p.state === "playing"} className={open ? "expanded" : ""}>
         <div className="deck">
           <button className="identity" onClick={() => expand(!open)}>
             <Cover id={work.id} path={song.coverPath} />
@@ -336,20 +420,7 @@ export function Panel() {
         {open && (
           <div className="tools">
             <div className="row">
-              <Select
-                aria-label="倍速"
-                value={p.rate}
-                onChange={(value) => {
-                  p.rate = p.audio.playbackRate = +value;
-                  p.changed();
-                }}
-              >
-                {[0.5, 0.75, 1, 1.1, 1.25, 1.5, 1.75, 2].map((v) => (
-                  <option value={v} key={v}>
-                    {v}×
-                  </option>
-                ))}
-              </Select>
+              <Rate />
             </div>
             <SegmentedTabs label="播放工具" items={["同步字幕","ASMR 音效","助眠与 A-B","队列"]} value={tab} onChange={select} />
             <div hidden={tab !== "同步字幕"}>
@@ -373,7 +444,7 @@ export function Panel() {
             ) : null}
           </div>
         )}
-      </footer>
+      </footer>}
       {p.conflict && (
         <div role="alert" className="conflict row">
           「{p.conflict.song.track.title}」在其他设备有新进度，自动同步已暂停。

@@ -25,7 +25,7 @@ let server: ReturnType<typeof createHttpServer>, app: Awaited<ReturnType<typeof 
 const calls: { headers: IncomingHttpHeaders; data: Buffer }[] = [];
 const statuses: number[] = [];
 let downloads = 0, translations = 0;
-let hold: Promise<void> | undefined;
+let hold: ((recording: string) => Promise<void>) | undefined;
 const mock = createServer(async (req, res) => {
   if (req.url === "/api/tracks/12?v=1") {
     res.end(JSON.stringify(["12/audio", "big", "unknown"].map((hash) => ({
@@ -66,7 +66,14 @@ const mock = createServer(async (req, res) => {
     res.end(JSON.stringify({ segments: [], text: "" }));
     return;
   }
-  await hold;
+  // Give simultaneous uploads distinct content-addressed VTT destinations.
+  const recording = ["sample", "other"].find(value => data.includes("\r\n\r\n" + value + "\r\n"));
+  if (hold && recording) {
+    await hold(recording);
+    const text = "recording " + recording;
+    res.end(JSON.stringify({language:"ja", segments:[{start:0,end:1,text}]}));
+    return;
+  }
   await sleep(60);
   if (data.includes('name="response_format"\r\n\r\njson')) res.end('{"text":"plain","duration":4}');
   else if (data.includes('name="response_format"\r\n\r\nvtt'))
@@ -152,7 +159,8 @@ async function add() {
   return providers + "/" + p.id;
 }
 async function finished(id: string) {
-  for (let i = 0; i < 100; i++) {
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
     const j = AsrJob.parse(await api("asr/jobs/" + id, "GET", undefined, guest));
     if (j.finishedAt) return j;
     await sleep(20);
@@ -308,18 +316,29 @@ it("bounds discovery downloads, handles each response format and supports cancel
 it("forces a work, limits concurrent jobs to two and cancels a queued track", async () => {
   const path = await add();
   let release!: () => void;
-  hold = new Promise<void>((resolve) => { release = resolve; });
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const inFlight = new Set<string>();
+  const bothStarted = new Promise<void>(resolve => {
+    hold = recording => {
+      inFlight.add(recording);
+      if (inFlight.size === 2) resolve();
+      return blocked;
+    };
+  });
   try {
     const batch = await enqueue("works/" + work + "/transcribe", { force: true });
     expect(batch.skipped).toBe(0);
     expect(batch.jobs).toHaveLength(3);
+    await bothStarted;
     const states = batch.jobs.map(({ id }: AsrJob) => app.db.asr.job(id).state);
     expect(states).toEqual(["running", "running", "queued"]);
     const third = batch.jobs[2];
     expect(third.trackId).toBe(large);
     await api("asr/jobs/" + third.id + "/cancel", "POST", {}, guest);
     release();
-    for (const j of batch.jobs.slice(0, 2)) expect((await finished(j.id)).state).toBe("succeeded");
+    const completed = await Promise.all(batch.jobs.slice(0, 2).map((j: AsrJob) => finished(j.id)));
+    expect(completed).toMatchObject([{state:"succeeded"}, {state:"succeeded"}]);
+    expect(completed[0].cacheHash).not.toBe(completed[1].cacheHash);
     expect((await finished(third.id)).state).toBe("cancelled");
     const source = String(app.db.library.work(work)!.source_id);
     await scanLibrary(app.db.library, source, await app.provider(source));

@@ -1,3 +1,4 @@
+import { useShell } from "./mobile";
 import { useEffect, useState } from "react";
 import { Beacon, useWorkRecognition } from "./AsrControl";
 import { Heart, Play, ListPlus, Captions, Search, ArrowRight } from "lucide-react";
@@ -117,15 +118,15 @@ const filters = [
   ["circleId", "社团", "circles"],
   ["vaId", "声优", "vas"],
 ];
-function Filter({ item, query }: { item: string[]; query: URLSearchParams }) {
+function Filter({ item, query, deferred }: { deferred:boolean; item: string[]; query: URLSearchParams }) {
   const [key, label, path] = item;
   const data = useData(path, () => all<Tag>("/" + path));
   return (
     <Select
       aria-label={label}
       name={key}
-      value={query.get(key) ?? ""}
-      submit
+      defaultValue={query.get(key) ?? ""}
+      submit={!deferred}
     >
       <option value="">全部{label}</option>
       {data.value?.map((t) => (
@@ -141,6 +142,31 @@ export function Library({ query, favorites }: { query: string; favorites: boolea
   if (favorites) params.set("favorite", "true");
   const path = "/works?" + params;
   const data = useData<Page<Work>>(path);
+  const shell = useShell();
+  const [sheet, show] = useState(false);
+  const [term, setTerm] = useState(params.get("q") ?? "");
+  const route = favorites ? "#favorites" : "#library";
+  function update(key?:string, value?:string) {
+    const next = new URLSearchParams(params);
+    next.delete("page");
+    if (key) value ? next.set(key,value) : next.delete(key);
+    if (term.trim()) next.set("q",term.trim());
+    else next.delete("q");
+    location.hash = route+"?"+next;
+    show(false);
+  }
+  const fields = <>
+        {filters.map((item) => (
+          <Filter key={item[0]} item={item} query={params} deferred={shell} />
+        ))}
+        <Select submit={!shell} name="sort" aria-label="排序" defaultValue={params.get("sort") ?? "updatedAt"}>
+          <option value="updatedAt">最近更新</option>
+          <option value="added">最近入库</option>
+          <option value="releaseDate">发售日期</option>
+          <option value="title">标题升序</option>
+          <option value="-title">标题降序</option>
+        </Select>
+  </>;
   function search(form: HTMLFormElement) {
     const q = new URLSearchParams();
     new FormData(form).forEach((v, k) => {
@@ -151,7 +177,27 @@ export function Library({ query, favorites }: { query: string; favorites: boolea
   return (
     <>
       <h1>{favorites ? "我的" : "作品"}<span>{favorites ? "收藏" : "库"}</span></h1>
-      <form
+      {shell ? <>
+        <form className="capsule" onSubmit={e=>{e.preventDefault();update()}}>
+          <input type="search" aria-label="搜索作品" placeholder="搜索标题或作品编号" value={term} onChange={e=>setTerm(e.target.value)}/>
+          <button aria-label="搜索"><Search/></button>
+        </form>
+        <div className="chips">
+          <button onClick={()=>{setTerm("");location.hash=route}}>全部</button>
+          {!favorites && <button aria-pressed={params.has("favorite")} onClick={()=>update("favorite",params.has("favorite")?"":"true")}>仅看收藏</button>}
+          <button aria-pressed={params.get("sort")==="added"} onClick={()=>update("sort","added")}>最新</button>
+          <button aria-pressed={filters.some(([key])=>params.has(key))} onClick={()=>show(true)}>筛选…</button>
+        </div>
+        {sheet && <Modal title="筛选作品" close={()=>show(false)}>
+          <form className="stack refine" onSubmit={e=>{e.preventDefault();search(e.currentTarget);show(false)}}>
+            <input type="hidden" name="q" value={term}/>
+            {params.has("favorite") && <input type="hidden" name="favorite" value="true"/>}
+            {fields}
+            <div className="row"><button type="button" onClick={()=>{setTerm("");location.hash=route;show(false)}}>重置</button>
+            <button className="primary grow">应用筛选</button></div>
+          </form>
+        </Modal>}
+      </> : <form
         className="row filters mb-6"
         onSubmit={(e) => {
           e.preventDefault();
@@ -177,16 +223,7 @@ export function Library({ query, favorites }: { query: string; favorites: boolea
             搜索
           </button>
         </div>
-        {filters.map((item) => (
-          <Filter key={item[0]} item={item} query={params} />
-        ))}
-        <Select submit name="sort" aria-label="排序" defaultValue={params.get("sort") ?? "updatedAt"}>
-          <option value="updatedAt">最近更新</option>
-          <option value="added">最近入库</option>
-          <option value="releaseDate">发售日期</option>
-          <option value="title">标题升序</option>
-          <option value="-title">标题降序</option>
-        </Select>
+        {fields}
         {!favorites && (
           <label>
             <input
@@ -199,7 +236,7 @@ export function Library({ query, favorites }: { query: string; favorites: boolea
           </label>
         )}
         <a href={favorites ? "#favorites" : "#library"}>重置</a>
-      </form>
+      </form>}
       {data.placeholder}
       {data.value && <Cards works={data.value.items} refresh={data.refresh} />}
       {data.value?.nextCursor && (
