@@ -1,0 +1,116 @@
+/* Vibe Motion - expressive */
+:root {
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-instant: 150ms;
+  --dur-base: 240ms;
+}
+button, a, article { transition: transform var(--dur-instant) var(--ease-apple); }
+@media (hover:hover) {
+  button:enabled:hover, a:hover, article:hover { transform: translateY(-1px); }
+}
+button:enabled:active, a:active, article:has(a:active) { transform: scale(.965); }
+article a:is(:hover,:active) { transform:none; }
+.segments i, [aria-expanded] svg { transition:transform var(--dur-base) var(--ease-apple); }
+[aria-expanded=true] svg { transform:rotate(180deg); }
+.vm-accordion-body { display:grid; grid-template-rows:0fr; transition:grid-template-rows var(--dur-base) var(--ease-out-quint); }
+.vm-accordion-body > div { overflow:hidden; }
+[aria-expanded=true] + .vm-accordion-body { grid-template-rows:1fr; }
+@keyframes vm-menu { from { opacity:0; transform:translateY(-4px) scale(.975); } }
+@keyframes vm-in { from { opacity:0; transform:translateY(7px) scale(.965); } }
+@keyframes vm-fade { from { opacity:0; } }
+.vm-select-menu:popover-open { animation:vm-menu 220ms var(--ease-spring); }
+dialog[open], .vm-toast, footer.expanded { animation:vm-in 260ms var(--ease-spring); }
+dialog::backdrop { animation:vm-fade 200ms var(--ease-out-expo); }
+.vm-skeleton { position:relative; overflow:hidden; background:var(--bg-fill); min-height:44px; border-radius:var(--radius-inner); }
+.cards .vm-skeleton { aspect-ratio:1; }
+.vm-skeleton::after {
+  content:""; position:absolute; inset:0;
+  background:linear-gradient(100deg, transparent 25%,var(--glass-specular),transparent 75%);
+  animation:vm-shimmer 1.6s infinite;
+}
+@keyframes vm-shimmer { from { transform:translateX(-100%); } to { transform:translateX(100%); } }
+.vm-toast-stack { position:fixed; z-index:60; top:16px; right:16px; display:grid; gap:8px; max-width:min(380px,90vw); }
+.vm-toast { position:relative; overflow:hidden; box-shadow:var(--shadow-card); }
+.vm-toast::after { content:""; position:absolute; inset:auto 0 0; height:2px; background:var(--accent); transform-origin:left; animation:vm-progress 5500ms linear forwards; }
+@keyframes vm-progress { to { transform:scaleX(0); } }
+.vm-beacon { display:inline-block; position:relative; width:7px; height:7px; margin-right:7px; border-radius:50%; background:var(--accent); }
+.vm-beacon::after { content:""; position:absolute; inset:0; border-radius:inherit; border:1px solid var(--accent); animation:vm-ping 2s var(--ease-out-expo) infinite; }
+@keyframes vm-ping { to { transform:scale(2.1); opacity:0; } }
+@keyframes vm-page-enter { from { opacity:0; transform:translateY(9px) } }
+@keyframes vm-dock { from { opacity:0; transform:translateY(24px) } }
+@keyframes vm-glint { to { background-position:100% 50% } }
+@keyframes vm-sweep { from { transform:translateX(-110%) } to { transform:translateX(110%) } }
+
+@media (prefers-reduced-motion:no-preference) {
+  main { animation:vm-page-enter 360ms var(--ease-out-expo) }
+  .auth section { animation:vm-in 480ms var(--ease-out-expo) }
+  footer:not(.expanded) { animation:vm-dock 420ms var(--ease-out-expo) }
+  h1, .brand, .expanded .identity strong, .lines button[aria-current=true] {
+    animation:vm-glint 8s ease-in-out infinite alternate;
+  }
+
+  :nth-child(-n+12 of :is(.cards article, .rail .continue, .grouped .item, .block-card)) {
+    animation:vm-page-enter 460ms var(--ease-out-expo) calc(var(--reveal-index,0) * 35ms) backwards;
+  }
+  :nth-child(2 of :is(.cards article, .rail .continue, .grouped .item, .block-card)) { --reveal-index:1 }
+  :nth-child(3 of :is(.cards article, .rail .continue, .grouped .item, .block-card)) { --reveal-index:2 }
+  :nth-child(4 of :is(.cards article, .rail .continue, .grouped .item, .block-card)) { --reveal-index:3 }
+  :nth-child(5 of :is(.cards article, .rail .continue, .grouped .item, .block-card)) { --reveal-index:4 }
+  :nth-child(6 of :is(.cards article, .rail .continue, .grouped .item, .block-card)) { --reveal-index:5 }
+  :nth-child(7 of :is(.cards article, .rail .continue, .grouped .item, .block-card)) { --reveal-index:6 }
+  :nth-child(8 of :is(.cards article, .rail .continue, .grouped .item, .block-card)) { --reveal-index:7 }
+  :nth-child(9 of :is(.cards article, .rail .continue, .grouped .item, .block-card)) { --reveal-index:8 }
+  :nth-child(10 of :is(.cards article, .rail .continue, .grouped .item, .block-card)) { --reveal-index:9 }
+  :nth-child(11 of :is(.cards article, .rail .continue, .grouped .item, .block-card)) { --reveal-index:10 }
+  :nth-child(12 of :is(.cards article, .rail .continue, .grouped .item, .block-card)) { --reveal-index:11 }
+
+  .expanded .cover { transition:transform 480ms var(--ease-apple), filter 420ms var(--ease-apple) }
+  .expanded[data-playing=false] .cover { transform:scale(.93); filter:brightness(.92) }
+  .expanded[data-playing=true] .identity .cover { transform:scale(1); box-shadow:var(--shadow-hover) }
+  .lines button, .expanded .identity strong {
+    transition:transform 360ms var(--ease-out-expo), opacity 320ms var(--ease-apple);
+  }
+  .lines button[aria-current=false]:not(:hover,:focus-visible) { opacity:.76 }
+  .lines button[aria-current=true], .expanded[data-playing=true] .identity strong { transform:scale(1.03) }
+  button.primary { transition:transform 260ms var(--ease-spring) }
+}
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  .vm-spotlight { transition:transform 320ms var(--ease-out-expo) }
+  .vm-spotlight .cover img { transition:transform 420ms var(--ease-apple) }
+  .vm-spotlight:hover:not(:active) { transform:translateY(-4px) }
+  .vm-spotlight:hover .cover img { transform:scale(1.045) }
+  .vm-spotlight::before, .vm-spotlight::after, button.primary::after {
+    content:""; position:absolute; inset:0; pointer-events:none; border-radius:inherit;
+  }
+  .vm-spotlight::before, .vm-spotlight::after { opacity:0; transition:opacity 280ms var(--ease-apple) }
+  .vm-spotlight::before { box-shadow:var(--shadow-hover) }
+  .vm-spotlight::after {
+    background:radial-gradient(160px circle at var(--spot-x,50%) var(--spot-y,50%),var(--spot-light),transparent);
+  }
+  .vm-spotlight:hover::before, .vm-spotlight:hover::after { opacity:1 }
+  button.primary { position:relative; overflow:hidden }
+  button.primary::after {
+    transform:translateX(-110%);
+    background:linear-gradient(115deg,transparent 30%,var(--spot-light),transparent 70%);
+  }
+  button.primary:enabled:hover::after { animation:vm-sweep 620ms var(--ease-apple) }
+}
+::view-transition-old(root), ::view-transition-new(root) {
+  animation:none;
+  mix-blend-mode:normal;
+}
+::view-transition-old(root) { z-index:1 }
+::view-transition-new(root) { z-index:2 }
+
+html.theme-switching :is(body, nav, footer, dialog, article, .continue, .grouped,
+  .filters, .auth section, button, input, textarea, .segments),
+html.theme-switching .segments i::before {
+  transition:background-color 380ms var(--ease-apple), color 320ms var(--ease-apple),
+    border-color 320ms var(--ease-apple), box-shadow 380ms var(--ease-apple);
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::after, *::before, dialog::backdrop { transition:none!important; animation:none!important; opacity:1!important; scroll-behavior:auto!important; }
+  .vm-toast::after, .vm-beacon::after, .vm-skeleton::after { display:none; }
+  button:enabled:is(:hover,:active), a:is(:hover,:active), article:is(:hover,:active) { transform:none!important; }
+}

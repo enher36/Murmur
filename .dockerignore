@@ -1,0 +1,15 @@
+**/node_modules
+**/dist
+**/target
+.git
+.env*
+**/.env*
+data
+media
+**/*.sqlite*
+**/*.bak
+apps/desktop/*
+!apps/desktop/package.json
+apps/mobile/*
+!apps/mobile/package.json
+coverage

@@ -1,0 +1,29 @@
+services:
+  murmur:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./data:/data
+      - ./media:/media:ro
+    environment:
+      MURMUR_LOCAL_ROOTS: /media
+      # 容器外无法使用回环初始化接口，首次启动从 .env 创建管理员。
+      MURMUR_ADMIN_USER: ${MURMUR_ADMIN_USER:-admin}
+      MURMUR_ADMIN_PASSWORD: ${MURMUR_ADMIN_PASSWORD:?Set MURMUR_ADMIN_PASSWORD in .env}
+      # 远程凭据加密需要固定的 Base64 主密钥，务必独立备份。
+      MURMUR_MASTER_KEY: ${MURMUR_MASTER_KEY:-}
+      MURMUR_CORS_ORIGINS: ${MURMUR_CORS_ORIGINS:-}
+      # HTTPS 反代时取消注释并填写浏览器实际访问的来源。
+      # MURMUR_ORIGIN: https://music.example.com
+      # 启用下方同网络服务后，在管理页使用 http://openlist:5244
+      # MURMUR_ALLOW_PRIVATE_HOSTS: openlist:5244
+
+  # openlist:
+  #   image: openlistteam/openlist:latest
+  #   restart: unless-stopped
+  #   volumes:
+  #     - ./openlist-data:/opt/openlist/data
+  #   ports:
+  #     - "127.0.0.1:5244:5244"

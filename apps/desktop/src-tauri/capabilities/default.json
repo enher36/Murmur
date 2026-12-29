@@ -1,0 +1,10 @@
+{
+  "identifier": "default",
+  "description": "Main window and in-memory media session",
+  "windows": ["main"],
+  "permissions": [
+    "core:window:allow-is-focused",
+    "allow-configure-server", "allow-get-server-config",
+    "allow-clear-server-config", "allow-issue-media-ticket"
+  ]
+}

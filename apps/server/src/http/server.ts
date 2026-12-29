@@ -1,0 +1,402 @@
+import { STATUS_CODES, createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
+import { extname } from "node:path";
+import { ZodError } from "zod";
+import * as api from "@murmur/shared";
+import { resolveInside } from "../security/path-guard.js";
+import { verifyPassword, randomToken, tokenDigest } from "../security/crypto.js";
+import { StorageError } from "../storage/types.js";
+import type { App } from "../scraping/types.js";
+import { AsrQueue } from "../asr/queue.js";
+import { Translator } from "../translation/translator.js";
+import { asrRoutes } from "./asr.js";
+import { translationRoutes } from "./translation.js";
+import { Admin } from "./admin.js";
+import { discover } from "./discover.js";
+import { AsmrOneClient } from "../scraping/asmrone-client.js";
+import { media } from "./media.js";
+import { personalRoutes } from "./personal.js";
+import { pagination, views, progress, resume } from "./views.js";
+
+async function json(req: IncomingMessage) {
+  const chunks: Buffer[] = [];
+  let n = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    n += chunk.length;
+    if (n > 1024 * 1024) throw Error("BODY_LIMIT");
+    chunks.push(chunk);
+  }
+  if (!n) return {};
+  try {
+    const data = JSON.parse(Buffer.concat(chunks).toString());
+    if (!data || Array.isArray(data) || typeof data !== "object") throw Error();
+    return data;
+  } catch {
+    throw Error("BAD_JSON");
+  }
+}
+const errors: Record<string, number> = {
+  TRANSLATION_NOT_CONFIGURED: 503,
+  ASR_NOT_CONFIGURED: 503,
+  ASR_AUTH_FAILED: 502,
+  ASR_UPSTREAM_ERROR: 502,
+  ASR_INVALID_RESPONSE: 502,
+  FILE_TOO_LARGE: 413,
+  TRANSLATION_AUTH_FAILED: 502,
+  TRANSLATION_UPSTREAM_ERROR: 502,
+  TRANSLATION_INVALID_RESPONSE: 502,
+  NOT_FOUND: 404,
+  UNAUTHORIZED: 401,
+  FORBIDDEN: 403,
+  ALREADY_CONFIGURED: 409,
+  VERSION_CONFLICT: 409,
+  REVISION_CONFLICT: 412,
+  UNSATISFIABLE: 416,
+  RATE_LIMITED: 429,
+  SOURCE_DISABLED: 503,
+  KEY_UNAVAILABLE: 503,
+  UPSTREAM_TIMEOUT: 504,
+  BODY_LIMIT: 413,
+  INVALID_CALLBACK: 400,
+  INVALID_ORDER: 400,
+  OUTSIDE_ROOT: 400,
+  UNKNOWN_PROVIDER: 400,
+  USE_SECRET_STORE: 400,
+  UNSAFE_SOURCE_URL: 400,
+  UNSAFE_PATH: 400,
+  UNSAFE_NAME: 400,
+  LINK: 400,
+  POSITION_OUT_OF_RANGE: 400,
+  SSRF_BLOCKED: 400,
+};
+function respondError(res: ServerResponse, e: unknown, requestId: string) {
+  if (res.headersSent || res.destroyed) {
+    res.destroy();
+    return;
+  }
+  const msg = e instanceof Error ? e.message : "";
+  const code =
+    e instanceof StorageError
+      ? "UPSTREAM_ERROR"
+      : e instanceof ZodError || /^BAD_[A-Z_]+$/.test(msg)
+        ? "INVALID_INPUT"
+        : Object.hasOwn(errors, msg)
+          ? msg
+          : (e as NodeJS.ErrnoException)?.code === "ENOENT"
+            ? "NOT_FOUND"
+            : "INTERNAL_ERROR";
+  const status =
+    e instanceof StorageError
+      ? [404, 429, 504].includes(e.status)
+        ? e.status
+        : 502
+      : code === "INVALID_INPUT"
+        ? 400
+        : (errors[code] ?? 500);
+  const details =
+    code === "VERSION_CONFLICT" && e && typeof e === "object" && "progress" in e
+      ? {
+          progress: progress(e.progress as Parameters<typeof progress>[0]),
+          resume: resume((e as { resume?: Parameters<typeof resume>[0] }).resume),
+        }
+      : undefined;
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+  res.end(
+    JSON.stringify({
+      code,
+      message: STATUS_CODES[status] ?? "Request failed",
+      requestId,
+      retryable: (status >= 500 && code !== "TRANSLATION_AUTH_FAILED") || status === 429,
+      details,
+    }),
+  );
+}
+const types: Record<string, string> = {
+  ".webmanifest": "application/manifest+json",
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript",
+  ".mjs": "text/javascript",
+  ".css": "text/css",
+  ".json": "application/json",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".webp": "image/webp",
+  ".jpg": "image/jpeg",
+  ".wasm": "application/wasm",
+};
+async function serveWeb(root: string, path: string, res: ServerResponse, head: boolean) {
+  let file: string;
+  try {
+    file = await resolveInside(root, decodeURIComponent(path.slice(1)) || "index.html");
+    if (!(await stat(file)).isFile()) throw Error();
+  } catch {
+    file = await resolveInside(root, "index.html");
+  }
+  const s = await stat(file);
+  res.writeHead(200, {
+    "Content-Type": types[extname(file)] ?? "application/octet-stream",
+    "Content-Length": s.size,
+  });
+  if (head) res.end();
+  else await pipeline(createReadStream(file), res);
+}
+export function createHttpServer(app: App, admin = new Admin(app)) {
+  const { accounts: a, library: l, metadata: m } = app.db;
+  const translator = new Translator(app);
+  const translation = translationRoutes(app, translator);
+  const asrQueue = new AsrQueue(app, translator);
+  const asr = asrRoutes(app, asrQueue);
+  const tickets = new Map<string, {
+    sessionId: string; userId: string; path: string; expiresAt: number;
+  }>();
+  const attempts = new Map<string, { until: number; count: number }>();
+  const active = new Set<Promise<void>>();
+  const csrf = (token: string) => tokenDigest("csrf:" + token);
+  async function handle(req: IncomingMessage, res: ServerResponse, signal: AbortSignal) {
+    const method = req.method!,
+      host = req.headers.host;
+    if (!host || !req.url?.startsWith("/") || req.url.startsWith("//")) throw Error("BAD_URL");
+    const origin = app.config.origin ?? "http://" + host,
+      url = new URL(req.url, origin);
+    if (url.origin !== origin) throw Error("BAD_URL");
+    const path = url.pathname,
+      get = method === "GET",
+      head = method === "HEAD",
+      write = !get && !head;
+    if (!path.startsWith("/api/")) {
+      if (app.config.webDist && !write) return serveWeb(app.config.webDist, path, res, head);
+      throw Error("NOT_FOUND");
+    }
+    if (!path.startsWith("/api/v1/")) throw Error("NOT_FOUND");
+    const route = path.slice(8),
+      h = req.headers;
+    res.setHeader("Cache-Control", "no-store");
+    const allowed = !!h.origin && app.config.corsOrigins.includes(h.origin);
+    if (allowed) {
+      res.setHeader("Access-Control-Allow-Origin", h.origin!);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS");
+      res.setHeader(
+        "Access-Control-Allow-Headers",
+        "Authorization, Content-Type, If-Match, If-Range, Range, X-CSRF-Token",
+      );
+      res.setHeader(
+        "Access-Control-Expose-Headers",
+        "ETag, Content-Range, Accept-Ranges, Content-Length, X-Request-Id",
+      );
+    }
+    if (method === "OPTIONS") {
+      if (!allowed) throw Error("FORBIDDEN");
+      return;
+    }
+    if (url.searchParams.has("ticket")) {
+      const key = url.searchParams.get("ticket")!;
+      const grant = tickets.get(key);
+      // Compare the raw target before URL normalization can hide traversal or duplicate keys.
+      if ((!get && !head) || !grant || grant.expiresAt <= Date.now() ||
+          req.url !== grant.path + (grant.path.includes("?") ? "&" : "?") + "ticket=" + key ||
+          !a.activeSession(grant.sessionId, grant.userId))
+        throw Error("UNAUTHORIZED");
+      url.searchParams.delete("ticket");
+      res.setHeader("Referrer-Policy", "no-referrer");
+      return route.startsWith("discover/asmrone/")
+        ? discover(new AsmrOneClient(app.http, app.config.asmroneBaseUrls), req, res, url, signal)
+        : media(app, admin.queue.pipeline.covers, req, res, url, signal);
+    }
+    if (get && route === "health") return { ok: true };
+    if (get && route === "openapi.json") return api.buildOpenApiDocument();
+    if (get && route === "auth/status") return { needsSetup: a.needsSetup() };
+    const cross = !!h.origin && h.origin !== origin;
+    if (
+      write &&
+      cross &&
+      (!allowed ||
+        route === "auth/setup" ||
+        (route !== "auth/login" && !/^Bearer \S+$/i.test(h.authorization ?? "")))
+    )
+      throw Error("FORBIDDEN");
+    if (method === "POST" && (route === "auth/setup" || route === "auth/login")) {
+      const ip = req.socket.remoteAddress ?? "";
+      if (
+        route === "auth/setup" &&
+        (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(ip) ||
+          (!app.config.origin && !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host)))
+      )
+        throw Error("FORBIDDEN");
+      const now = Date.now();
+      for (const [k, v] of attempts) if (v.until <= now) attempts.delete(k);
+      const rate = attempts.get(ip) ?? { count: 0, until: now + 60000 };
+      attempts.set(ip, rate);
+      if (++rate.count > 20) throw Error("RATE_LIMITED");
+      const body = await json(req);
+      if (cross && body?.mode !== "bearer") throw Error("FORBIDDEN");
+      if (route === "auth/setup") {
+        const { login, password } = api.Setup.parse(body);
+        const id = await a.setup(login, password);
+        res.statusCode = 201;
+        return { id, login, role: "admin" };
+      }
+      const { login, password, deviceId } = api.Login.parse(body),
+        row = a.user(login);
+      if (!row || row.disabled || !(await verifyPassword(password, String(row.password_hash))))
+        throw Error("UNAUTHORIZED");
+      const expiresAt = now + 30 * 86400000,
+        token = a.createSession(String(row.id), deviceId, expiresAt);
+      const web = body.mode === "cookie" || (!!h.origin && body.mode !== "bearer");
+      if (web)
+        res.setHeader(
+          "Set-Cookie",
+          "session=" +
+            token +
+            "; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000" +
+            (origin.startsWith("https:") ? "; Secure" : ""),
+        );
+      return {
+        user: api.User.parse(row),
+        expiresAt,
+        ...(web ? { csrfToken: csrf(token) } : { token }),
+      };
+    }
+    if (h.authorization && !/^Bearer \S+$/i.test(h.authorization)) throw Error("UNAUTHORIZED");
+    const bearer = h.authorization?.match(/^Bearer (\S+)$/i)?.[1],
+      token = bearer ?? h.cookie?.match(/(?:^|;\s*)session=([^;]+)/)?.[1];
+    const session = token && a.session(token);
+    if (!session || !token) throw Error("UNAUTHORIZED");
+    if (write && !bearer && (h.origin !== origin || h["x-csrf-token"] !== csrf(token)))
+      throw Error("FORBIDDEN");
+    const user = String(session.user_id);
+    if (/^asr\/jobs\/[^/]+\/translate$/.test(route))
+      return translation(route, method, write ? await json(req) : {}, res, signal);
+    if (route.startsWith("admin/asr/") || route.startsWith("asr/") || route.endsWith("/transcribe")) {
+      if (route.startsWith("admin/") && session.role !== "admin") throw Error("FORBIDDEN");
+      return asr(route, method, write ? await json(req) : {}, res, signal, url, user);
+    }
+    if (route.startsWith("admin/translation/") || route === "translation/status" ||
+        /^subtitles\/[^/]+\/translate$/.test(route) || route === "discover/asmrone/subtitle/translate") {
+      if (route.startsWith("admin/") && session.role !== "admin") throw Error("FORBIDDEN");
+      return translation(route, method, write ? await json(req) : {}, res, signal);
+    }
+    if ((get || head) && route.startsWith("discover/asmrone/"))
+      return discover(
+        new AsmrOneClient(app.http, app.config.asmroneBaseUrls),
+        req,
+        res,
+        url,
+        signal,
+      );
+    if (get && route === "auth/me")
+      return {
+        ...api.User.parse({ ...session, id: user }),
+        ...(!bearer ? { csrfToken: csrf(token) } : {}),
+      };
+    if (method === "POST" && route === "media/ticket") {
+      const { path } = api.MediaTicketInput.parse(await json(req));
+      const now = Date.now();
+      const sessionId = String(session.id);
+      if (!a.activeSession(sessionId, user)) throw Error("UNAUTHORIZED");
+      // Fixed TTL keeps insertion order equal to expiry order.
+      for (const [key, grant] of tickets) {
+        if (grant.expiresAt > now) break;
+        tickets.delete(key);
+      }
+      if (tickets.size >= 16384) throw Error("RATE_LIMITED");
+      const ticket = randomToken(), expiresAt = now + 300_000;
+      tickets.set(ticket, { sessionId, userId: user, path, expiresAt });
+      return { ticket, expiresAt };
+    }
+    if (method === "POST" && route === "auth/logout") {
+      a.logout(token);
+      for (const [key, grant] of tickets)
+        if (grant.sessionId === session.id) tickets.delete(key);
+      if (!bearer)
+        res.setHeader("Set-Cookie", "session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
+      return;
+    }
+    if (
+      ((get || head) && /^(tracks\/[^/]+\/stream|works\/[^/]+\/cover)$/.test(route)) ||
+      (get && /^subtitles\/[^/]+\/cues$/.test(route))
+    )
+      return media(app, admin.queue.pipeline.covers, req, res, url, signal);
+    if (route.startsWith("me/"))
+      return personalRoutes(
+        app,
+        req,
+        res,
+        url,
+        user,
+        String(session.device_id),
+        write ? await json(req) : {},
+      );
+    if (get) {
+      const { page } = pagination(url, user),
+        { work } = views(app, user);
+      if (route === "work-sources")
+        return page(
+          app.db.sources.list().filter((r) => r.enabled),
+          (r) => api.Tag.parse(r),
+        );
+      if (route === "works")
+        return page(l.search(user, url.searchParams), (r) => work(String(r.id), false));
+      if (/^works\/[^/]+$/.test(route)) return work(route.slice(6));
+      if (route === "tags" || route === "circles" || route === "vas")
+        return page(m.entities(route), (v) => api.Tag.parse(v));
+    }
+    if (session.role !== "admin") throw Error("FORBIDDEN");
+    return admin.handle(
+      method,
+      url,
+      res,
+      user,
+      String(session.id),
+      write ? await json(req) : {},
+      signal,
+    );
+  }
+  const server = createServer((req, res) => {
+    const requestId = randomUUID(),
+      c = new AbortController();
+    res.setHeader("X-Request-Id", requestId);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.on("close", () => {
+      if (!res.writableFinished) c.abort();
+    });
+    const task = handle(req, res, c.signal)
+      .then((value) => {
+        if (res.writableEnded || res.destroyed) return;
+        if (value === undefined) {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+        res.end(JSON.stringify(value));
+      })
+      .catch((e) => respondError(res, e, requestId))
+      .finally(() => active.delete(task));
+    active.add(task);
+  });
+  server.on("listening", () => {
+    admin.queue.start();
+    asrQueue.start();
+  });
+  server.on("close", () => {
+    void asrQueue.stop();
+    void admin.stop();
+  });
+  async function close() {
+    const done = new Promise<void>((resolve) => server.close(() => resolve()));
+    const timeout = setTimeout(() => server.closeAllConnections(), 5000).unref();
+    await done;
+    clearTimeout(timeout);
+    await Promise.allSettled(active);
+    await Promise.all([admin.stop(), asrQueue.stop()]);
+    await Promise.allSettled(app.db.sources.list().map((r) => app.registry.dispose(String(r.id))));
+    app.db.close();
+  }
+  return { server, close, admin };
+}

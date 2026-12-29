@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clear-server-config"
+description = "Enables the clear_server_config command without any pre-configured scope."
+commands.allow = ["clear_server_config"]
+
+[[permission]]
+identifier = "deny-clear-server-config"
+description = "Denies the clear_server_config command without any pre-configured scope."
+commands.deny = ["clear_server_config"]
