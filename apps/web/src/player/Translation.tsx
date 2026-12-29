@@ -49,7 +49,7 @@ export function useTranslation(id: string, online: boolean, revision?: string) {
       }, signal);
       if (!signal.aborted) setCues(result.cues);
     } catch (error) {
-      if (!signal.aborted && !cacheOnly) report(error);
+      if (!signal.aborted && !cacheOnly) report(error, "字幕翻译");
     } finally {
       if (!signal.aborted) setBusy(false);
     }

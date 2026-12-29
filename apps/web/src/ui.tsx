@@ -1,15 +1,17 @@
 import { usePullDown, useShell } from "./mobile";
-import { Children, isValidElement, useId, useLayoutEffect, useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, X, AudioLines } from "lucide-react";
-import { api, media, release, report } from "./api";
+import { formatError, recordError, getErrors, subscribeErrors, exportErrorsText, clearErrors, type ErrorEntry } from "./errors";
+import { Component, useSyncExternalStore, Children, isValidElement, useId, useLayoutEffect, useEffect, useRef, useState, type ReactNode } from "react";
+import { TriangleAlert, ChevronDown, X, AudioLines } from "lucide-react";
+import { notify, type Tone, api, media, release, report } from "./api";
 
 export function useData<T>(path: string, loader?: () => Promise<T>, poll = 0) {
   const [value, set] = useState<T>();
-  const [error, fail] = useState("");
+  const [error, fail] = useState<ErrorEntry>();
   const [version, bump] = useState(0);
   const refresh = () => bump((n) => n + 1);
   useEffect(() => {
     set(undefined);
+    fail(undefined);
   }, [path]);
   useEffect(() => {
     let disposed = false,
@@ -19,10 +21,10 @@ export function useData<T>(path: string, loader?: () => Promise<T>, poll = 0) {
         const data = await (loader ? loader() : api<T>(path));
         if (!disposed) {
           set(data);
-          fail("");
+          fail(undefined);
         }
       } catch (e) {
-        if (!disposed) fail(String(e));
+        if (!disposed) fail(recordError(formatError(e, { source: "加载数据", path })));
       }
       if (poll && !disposed) timer = window.setTimeout(run, poll);
     }
@@ -37,7 +39,7 @@ export function useData<T>(path: string, loader?: () => Promise<T>, poll = 0) {
     refresh,
     set,
     placeholder: error ? (
-      <button onClick={refresh}>{error} · 重试</button>
+      <ErrorBox error={error} retry={refresh} />
     ) : value === undefined ? (
       <Skeleton grid={path.startsWith("/works?") || path.startsWith("/discover/asmrone/works?")} />
     ) : null,
@@ -248,17 +250,18 @@ export function Select(props: {
 }
 
 export function Toast({modal = false}) {
-  const [items, update] = useState<{id:number; text:string}[]>([]);
+  const [items, update] = useState<{id:number; message:string; tone:Tone}[]>([]);
   useEffect(() => {
     const timers = new Set<number>();
     const show = (e: Event) => {
       if (Boolean(document.querySelector("dialog[open]")) !== modal) return;
+      const {message, tone} = (e as CustomEvent<{message:string; tone:Tone}>).detail;
       const id = window.setTimeout(() => {
         timers.delete(id);
         update(rows => rows.filter(row => row.id !== id));
-      }, 5500);
+      }, tone === "error" ? 8000 : 5500);
       timers.add(id);
-      update(rows => [...rows.slice(-3), {id, text:(e as CustomEvent<string>).detail}]);
+      update(rows => [...rows.slice(-3), {id, message, tone}]);
     };
     window.addEventListener("notice", show);
     return () => {
@@ -267,7 +270,76 @@ export function Toast({modal = false}) {
     };
   }, [modal]);
   return <div className="vm-toast-stack" aria-live="polite">
-    {items.map(item => <button type="button" className="vm-toast" key={item.id}
-      onClick={() => update(rows => rows.filter(row => row !== item))}>{item.text}</button>)}
+    {items.map(item => <button type="button" className="vm-toast" data-tone={item.tone} key={item.id}
+      onClick={() => update(rows => rows.filter(row => row !== item))}>
+      {item.tone === "error" && <TriangleAlert aria-hidden="true" />}{item.message}
+    </button>)}
   </div>;
+}
+
+export function ErrorBox({ error, retry, label = "重试" }: {
+  error: ErrorEntry; retry?: () => void; label?: string;
+}) {
+  return <div className="error-box" role="alert">
+    <strong>{error.title}</strong>
+    <details open={error.source === "页面渲染"}><summary>技术详情</summary>{error.detail}</details>
+    {retry && <button type="button" onClick={retry}>{label}</button>}
+  </div>;
+}
+
+function CopyErrors({label}: {label:string}) {
+  const [manual, setManual] = useState("");
+  async function copy() {
+    const text = exportErrorsText();
+    try {
+      await navigator.clipboard.writeText(text);
+      setManual("");
+      notify("诊断信息已复制", "success");
+    } catch {
+      setManual(text);
+    }
+  }
+  return <>
+    <button type="button" onClick={copy}>{label}</button>
+    {manual && <label>无法自动复制，请长按复制
+      <textarea readOnly value={manual} onFocus={e => e.target.select()} />
+    </label>}
+  </>;
+}
+
+export function Diagnostics() {
+  const entries = useSyncExternalStore(subscribeErrors, getErrors, getErrors);
+  const [open, show] = useState(false);
+  return <>
+    <button className="diagnostics" onClick={() => show(true)}>错误日志与诊断
+      {!!entries.length && <mark>{entries.length}</mark>}
+    </button>
+    {open && <Modal title="错误日志与诊断" close={() => show(false)}>
+      {entries.length ? <>
+        <div className="row"><CopyErrors label="复制全部诊断信息" />
+          <button onClick={clearErrors}>清空日志</button></div>
+        {entries.map(entry => <article className="log-entry" key={entry.id}>
+          <small>{new Date(entry.time).toLocaleString()} · {entry.source}</small>
+          <strong>{entry.title}</strong>{entry.detail}
+        </article>)}
+      </> : <p>暂无错误记录</p>}
+    </Modal>}
+  </>;
+}
+
+export class ErrorBoundary extends Component<{children: ReactNode}, {error?: ErrorEntry}> {
+  state: {error?: ErrorEntry} = {};
+  static getDerivedStateFromError(error: unknown) {
+    return { error: formatError(error, { source: "页面渲染", title: "页面显示异常，请复制诊断信息并重新加载。" }) };
+  }
+  componentDidCatch() { recordError(this.state.error!); }
+  render() {
+    const {error} = this.state;
+    if (!error) return this.props.children;
+    return <div className="auth"><section className="stack">
+      <h1>页面出错了</h1>
+      <ErrorBox error={error} retry={() => location.reload()} label="重新加载" />
+      <CopyErrors label="复制诊断信息" />
+    </section></div>;
+  }
 }

@@ -12,7 +12,7 @@ import {
   Captions, AudioLines, Moon, ListMusic, Heart,
 } from "lucide-react";
 import { api, time } from "../api";
-import { Modal, Select, SegmentedTabs, Action, Cover, useData } from "../ui";
+import { ErrorBox, Modal, Select, SegmentedTabs, Action, Cover, useData } from "../ui";
 import { player as p, type Song } from "./engine";
 import { presets } from "./effects";
 import { cueIndex } from "./logic";
@@ -328,6 +328,10 @@ export function Stage({song,lyrics}:{song:Song;lyrics:boolean}) {
   </div>;
 }
 
+function PlaybackError() {
+  return p.errorEntry && <ErrorBox error={p.errorEntry} retry={() => p.play()} label="重试播放" />;
+}
+
 export function MobilePlayer({song,open,expand,status}:{song:Song;open:boolean;expand:(v:boolean)=>void;status:string}) {
   const [lyrics,toggle] = useState(false);
   const [drawer,show] = useState<Drawer>();
@@ -338,7 +342,7 @@ export function MobilePlayer({song,open,expand,status}:{song:Song;open:boolean;e
   if (!open) return <footer className="mini" onClick={()=>expand(true)}>
     <button className="identity" aria-label="展开播放器">
       <Cover id={song.work.id} path={song.coverPath}/>
-      <span><strong>{song.track.title}</strong><small>{status} · {song.work.title}</small></span>
+      <span><strong>{song.track.title}</strong><small data-error={p.state === "error"}>{status} · {song.work.title}</small></span>
     </button>
     <button aria-label={audio.paused?"播放":"暂停"} onClick={e=>{e.stopPropagation();p.toggle()}}>
       {audio.paused?<Play/>:<Pause/>}
@@ -349,7 +353,7 @@ export function MobilePlayer({song,open,expand,status}:{song:Song;open:boolean;e
   return <footer className="expanded native-player" data-playing={p.state==="playing"}>
     <div className="player-head" {...pull}><button aria-label="收起" onClick={close}><ChevronDown/></button>
       <strong>{song.work.title}</strong></div>
-    <div className="scene" {...(lyrics?{}:pull)}><Stage song={song} lyrics={lyrics}/></div>
+    <div className="scene" {...(lyrics?{}:pull)}>{p.state === "error" ? <PlaybackError /> : <Stage song={song} lyrics={lyrics}/>}</div>
     <div className="transport"><Controls/></div>
     <div className="tool-row">{tools.map(([name,Icon])=>
       <button key={name} aria-pressed={name==="字幕"?lyrics:drawer===name}
@@ -391,7 +395,7 @@ export function Panel() {
     seeking: "定位中",
     ended: "已结束",
     buffering: "缓冲中",
-    error: "播放失败 · 点击播放重试",
+    error: p.errorDetail || "播放失败 · 点击播放重试",
   };
   return (
     <>
@@ -401,7 +405,7 @@ export function Panel() {
             <Cover id={work.id} path={song.coverPath} />
             <span>
               <strong>{track.title}</strong>
-              <small>
+              <small data-error={p.state === "error"}>
                 {p.state === "playing" && <i className="vm-beacon" />}{states[p.state]} · {work.vas.map(v => v.name).join("、") || work.title}
               </small>
             </span>
@@ -419,6 +423,7 @@ export function Panel() {
         </div>
         {open && (
           <div className="tools">
+            {p.state === "error" && <PlaybackError />}
             <div className="row">
               <Rate />
             </div>

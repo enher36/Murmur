@@ -1,3 +1,4 @@
+import { formatError, recordError } from "./errors";
 import { desktopMedia, isDesktop } from "./desktop";
 import { isMobile } from "./mobile";
 import type { MediaTicket, ApiError, PlaybackProgress, WorkResume } from "@murmur/shared";
@@ -11,6 +12,8 @@ export class Failure extends Error {
   constructor(
     public status: number,
     public data: ApiError,
+    public path?: string,
+    public url?: string,
   ) {
     super(status === 412 ? "歌单已在其他设备更改，请刷新后重试" : data.code + " · " + data.message);
   }
@@ -28,6 +31,21 @@ export function headers(method: string, revision?: number) {
   return h;
 }
 export const url = (path: string) => base + "/api/v1" + path;
+async function request(path: string, options: RequestInit) {
+  try {
+    return await fetch(url(path), options);
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    throw Object.assign(error instanceof Error ? error : new Error(String(error)), { path, url: url(path) });
+  }
+}
+async function failure(res: Response, path: string) {
+  const data = await res.json().catch(() => null);
+  return new Failure(res.status, {
+    ...data, code: data?.code ?? "", message: data?.message || res.statusText,
+    requestId: data?.requestId || res.headers?.get("x-request-id") || undefined,
+  }, path, url(path));
+}
 export async function api<T = void>(
   path: string,
   method = "GET",
@@ -37,7 +55,7 @@ export async function api<T = void>(
 ): Promise<T> {
   const h = headers(method, revision);
   if (body !== undefined) h.set("Content-Type", "application/json");
-  const res = await fetch(url(path), {
+  const res = await request(path, {
     method,
     signal,
     headers: h,
@@ -47,10 +65,10 @@ export async function api<T = void>(
     keepalive: path.startsWith("/me/progress/"),
   });
   if (!res.ok) {
-    const error = await res.json().catch(() => ({ code: res.status, message: res.statusText }));
+    const error = await failure(res, path);
     if (res.status === 401 && !path.startsWith("/auth/"))
       window.dispatchEvent(new Event("expired"));
-    throw new Failure(res.status, error);
+    throw error;
   }
   return res.status === 204 ? (undefined as T) : res.json();
 }
@@ -85,27 +103,30 @@ export async function media(path: string, signal: AbortSignal) {
       }
     } catch (error) {
       signal.throwIfAborted();
-      if (error instanceof Failure && [401, 403].includes(error.status)) throw error;
+      if (!(error instanceof Failure && [404, 405].includes(error.status))) throw error;
     }
   }
   // Compatibility with servers predating media tickets.
-  const res = await fetch(url(path), {
+  const res = await request(path, {
     headers: headers("GET"),
     credentials: "omit",
     cache: "no-store",
     signal,
   });
-  if (!res.ok) throw Error("媒体不可用 " + res.status);
+  if (!res.ok) throw await failure(res, path);
   return URL.createObjectURL(await res.blob());
 }
 export function release(src: string) {
   if (src.startsWith("blob:")) URL.revokeObjectURL(src);
 }
-export function notify(message: string) {
-  window.dispatchEvent(new CustomEvent("notice", { detail: message }));
+export type Tone = "info" | "success" | "error";
+export function notify(message: string, tone: Tone = "info") {
+  window.dispatchEvent(new CustomEvent("notice", { detail: { message, tone } }));
 }
-export function report(error: unknown) {
-  notify(error instanceof Error ? error.message : String(error));
+export function report(error: unknown, source = "应用") {
+  const entry = recordError(formatError(error, { source }));
+  notify(entry.title, "error");
+  return entry;
 }
 export const time = (seconds: number) =>
   Number.isFinite(seconds)

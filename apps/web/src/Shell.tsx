@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, User, House, Compass, LibraryBig, Heart, ListMusic, Server, Settings } from "lucide-react";
 import type { ReactNode } from "react";
-import { Action } from "./ui";
+import { Action, Diagnostics } from "./ui";
 
 const tabs = [["home","首页",House],["discover","发现",Compass],["library","媒体库",LibraryBig],["me","我的",User]] as const;
 const links = [["favorites","我的收藏",Heart],["lists","我的歌单",ListMusic],["admin","管理后台",Server],["settings","服务器与账号",Settings]] as const;
@@ -32,7 +32,7 @@ export function Me({login,admin,server,appearance,logout}:{
   return <div className="account stack">
     <section className="profile"><User/><div><strong>{login}</strong> <mark>{admin?"管理员":"用户"}</mark><small>{server}</small></div></section>
     <section>{rows.slice(0,2)}</section>
-    <section><div className="appearance">外观主题{appearance}</div>{rows.slice(2)}</section>
+    <section><div className="appearance">外观主题{appearance}</div>{rows.slice(2)}<Diagnostics/></section>
     <section><Action run={logout}>退出登录</Action></section>
   </div>;
 }

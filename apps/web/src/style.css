@@ -172,6 +172,25 @@ html[data-shell] {
 .vm-toast { background:var(--bg-elevated); }
 .vm-toast-stack { pointer-events:none; }
 .vm-toast-stack button { pointer-events:auto; }
+.vm-toast { text-align:left; overflow-wrap:anywhere }
+.vm-toast[data-tone=error] {
+  border-inline-start:4px solid var(--status-danger);
+  background:linear-gradient(var(--status-danger-bg),var(--status-danger-bg)),var(--bg-elevated)
+}
+.vm-toast[data-tone=error] svg,.identity small[data-error=true],.error-box strong { color:var(--status-danger) }
+.vm-toast[data-tone=error]::after { background:var(--status-danger); animation-duration:8000ms }
+.vm-toast[data-tone=success]::after { background:var(--status-success) }
+.error-box,.log-entry { display:grid; gap:8px; font-size:14px; text-align:left; overflow-wrap:anywhere }
+.error-box { background:var(--status-danger-bg); padding:14px; border-radius:var(--radius-card); margin-block:12px; color:var(--text-primary) }
+.error-box details,.log-entry { color:var(--text-secondary); font-size:13px }
+.error-box summary { cursor:pointer; padding-block:5px }
+.error-box button { justify-self:start; border-radius:var(--radius-control) }
+.scene:has(.error-box) { overflow:auto }
+.log-entry { padding-block:16px; border-bottom:1px solid var(--glass-border) }
+.log-entry strong { color:var(--text-primary); font-size:15px }
+.diagnostics { margin-top:16px }
+.diagnostics mark { margin-inline-start:auto; font-variant-numeric:tabular-nums; color:var(--status-danger); background:var(--status-danger-bg) }
+.account section>button.diagnostics { margin:0; color:inherit; justify-content:start; padding-inline:0 }
 body:has(dialog[open]) { overflow:hidden; }
 html[data-shell] {
   .vm-toast-stack { top:auto; bottom:calc(var(--bar) + 110px); }

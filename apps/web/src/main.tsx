@@ -1,20 +1,22 @@
+import { AuthPage } from "./AuthPage";
 import { Me, MobileNav } from "./Shell";
 import { useShell, syncStatusBar, isMobile } from "./mobile";
-import { clearDesktop, configureDesktop, isDesktop } from "./desktop";
+import { clearDesktop, isDesktop } from "./desktop";
 import { useLayoutEffect, useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { switchTheme } from "./theme";
 import { Discover } from "./Discover";
 import { Compass, House, LibraryBig, Heart, ListMusic, Server, Settings } from "lucide-react";
-import type { Auth, User } from "@murmur/shared";
+import type { User } from "@murmur/shared";
 import { api, base, bearer, session, notify, report, Failure } from "./api";
 import { Home, Library, Detail } from "./Library";
 import { Lists } from "./Lists";
 import { Admin } from "./Admin";
 import { player } from "./player/engine";
 import { Panel } from "./player/Panel";
-import { Action, Accordion, SegmentedTabs, Toast, Skeleton } from "./ui";
+import type { ErrorEntry } from "./errors";
+import { Diagnostics, ErrorBox, ErrorBoundary, Action, Accordion, SegmentedTabs, Toast, Skeleton } from "./ui";
 import "./style.css";
 
 function Connection() {
@@ -61,69 +63,6 @@ function Connection() {
   );
   return shell ? form : <Accordion title="服务器与认证">{form}</Accordion>;
 }
-function AuthPage({ setup, login }: { setup: boolean; login: (u: User) => void }) {
-  const [first, set] = useState(setup),
-    [busy, wait] = useState(false);
-  async function submit(form: HTMLFormElement) {
-    wait(true);
-    try {
-      const data = Object.fromEntries(new FormData(form));
-      if (first) {
-        await api("/auth/setup", "POST", data);
-        set(false);
-        form.reset();
-        notify("管理员已创建，请登录");
-      } else {
-        const deviceId =
-          localStorage.getItem("deviceId") ||
-          Array.from(crypto.getRandomValues(new Uint8Array(16)), (v) =>
-            v.toString(16).padStart(2, "0"),
-          ).join("");
-        localStorage.setItem("deviceId", deviceId);
-        const auth = await api<Auth>("/auth/login", "POST", {
-          ...data,
-          deviceId,
-          mode: bearer ? "bearer" : "cookie",
-        });
-        if (auth.token) await configureDesktop(base || location.origin, auth.token);
-        session.csrfToken = auth.csrfToken ?? "";
-        session.token = auth.token ?? "";
-        login(auth.user);
-      }
-    } finally {
-      wait(false);
-    }
-  }
-  return (
-    <>
-      <h1>{first ? "创建" : "欢迎"}<span>{first ? "首位管理员" : "回来"}</span></h1>
-      <form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault();
-          submit(e.currentTarget).catch(report);
-        }}
-      >
-        <label>
-          用户名
-          <input name="login" required autoComplete="username" />
-        </label>
-        <label>
-          密码
-          <input
-            name="password"
-            type="password"
-            required
-            autoComplete={first ? "new-password" : "current-password"}
-          />
-        </label>
-        <button className="primary" disabled={busy}>
-          {first ? "初始化" : "登录"}
-        </button>
-      </form>
-    </>
-  );
-}
 const nav = [
   ["home", "首页", House],
   ["discover", "发现", Compass],
@@ -162,7 +101,7 @@ function App() {
     }} />;
   const [user, login] = useState<User>(),
     [setup, set] = useState<boolean>(),
-    [error, fail] = useState("");
+    [error, fail] = useState<ErrorEntry>();
   const [hash, route] = useState(location.hash);
   const [path, query = ""] = hash.slice(1).split("?");
   const [page, id] = path.split("/");
@@ -190,7 +129,7 @@ function App() {
       }
       set(needsSetup);
     }
-    init().catch((e) => fail(String(e)));
+    init().catch((e) => fail(report(e, "连接服务器")));
     const change = () => {
       if (!history.state?.murmurEntry) history.replaceState({murmurEntry:true,murmurBack:true},"");
       route(location.hash);
@@ -215,8 +154,8 @@ function App() {
           {logo}
           {isMobile() && !base ? <p>请先填写 Murmur 服务器地址并保存。</p> : error ? (
             <>
-              <p>{error}</p>
-              <button onClick={() => location.reload()}>重新连接</button>
+              <small>服务器 · {base || location.origin}</small>
+              <ErrorBox error={error} retry={() => location.reload()} label="重新连接" />
             </>
           ) : setup === undefined ? (
             <Skeleton />
@@ -264,6 +203,7 @@ function App() {
             </h2>
             <Action run={logout}>退出登录</Action>
             <Connection />
+            <Diagnostics />
           </>
         ) : (
           <Home />
@@ -276,7 +216,7 @@ function App() {
 createRoot(document.getElementById("root")!).render(
   <>
     <Toast />
-    <App />
+    <ErrorBoundary><App /></ErrorBoundary>
   </>,
 );
 if (!isDesktop() && !isMobile() && import.meta.env.PROD && "serviceWorker" in navigator)

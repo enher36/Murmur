@@ -1,5 +1,5 @@
 import type { Work, Track, ProgressResult } from "@murmur/shared";
-import { api, Failure, media, notify, release, report, type HistoryData } from "../api";
+import { url, api, Failure, media, notify, release, report, type HistoryData } from "../api";
 import { Effects } from "./effects";
 import { loopAt, sleepGain, transition, type State, type Loop } from "./logic";
 
@@ -17,6 +17,13 @@ export function songs(work: Work) {
     .map((track) => ({ work, track }));
 }
 export class Player extends EventTarget {
+  errorDetail = "";
+  errorEntry?: import("../errors").ErrorEntry;
+  private playbackError(error: unknown) {
+    this.errorEntry = report(error, "播放器");
+    this.errorDetail = this.errorEntry.title;
+    this.move("error");
+  }
   audio = new Audio();
   fx = new Effects(this.audio);
   state: State = "idle";
@@ -82,6 +89,8 @@ export class Player extends EventTarget {
     this.changed();
   }
   private clear() {
+    this.errorEntry = undefined;
+    this.errorDetail = "";
     this.serial++;
     this.controller.abort();
     this.controller = new AbortController();
@@ -117,8 +126,7 @@ export class Player extends EventTarget {
     const id = this.serial;
     this.load(queue[index], id, resume).catch((err) => {
       if (id === this.serial) {
-        this.move("error");
-        report(err);
+        this.playbackError(err);
       }
     });
   }
@@ -149,6 +157,8 @@ export class Player extends EventTarget {
         { signal },
       );
     listen("loadedmetadata", () => {
+      this.errorEntry = undefined;
+      this.errorDetail = "";
       const p = data?.items.find((p) => p.trackId === track.id);
       if (restore !== undefined) {
         a.currentTime = restore;
@@ -183,7 +193,14 @@ export class Player extends EventTarget {
       () => {
         if (!a.error || id !== this.serial) return;
         if (!ticketed || performance.now() - issued < 295_000) {
-          this.move("error", id);
+          const {code, message} = a.error;
+          const reason = [
+            "音频加载失败", "音频加载中止，请重试", "网络中断或服务器不可达，请检查连接",
+            "音频解码失败，请检查文件是否损坏或编码是否受支持",
+            "音频格式不支持或流地址失效，请重试以刷新媒体票据",
+          ][code] || "音频加载失败";
+          this.playbackError({ code: "MEDIA_" + code, path, url: url(path),
+            message: reason + (message ? " · " + message : "") });
           return;
         }
         // A later seek may open a new Range request after the five-minute lease.
@@ -199,8 +216,7 @@ export class Player extends EventTarget {
           else a.load();
         }).catch((err) => {
           if (id === this.serial) {
-            this.move("error", id);
-            report(err);
+            this.playbackError(err);
           }
         });
       },
@@ -253,8 +269,10 @@ export class Player extends EventTarget {
     const id = this.serial;
     this.audio.play().catch((e) => {
       if (id !== this.serial || e.name === "AbortError") return;
-      this.move(e.name === "NotAllowedError" ? "paused" : "error");
-      report(e);
+      if (this.audio.error || this.state === "error") return;
+      if (e.name !== "NotAllowedError") return this.playbackError(e);
+      this.move("paused");
+      report(new Error("浏览器阻止了自动播放，请点击播放按钮。"), "播放器");
     });
   }
   toggle() {

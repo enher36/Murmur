@@ -144,8 +144,11 @@ export function AsrControl({song,done,back}:{song:Song;done:(job:AsrJob)=>void;b
     if (!next || !pending || next.id!==job?.id) return;
     latest.set(song,next);
     setJob(next);
+    if (next.state==="failed" || (next.state==="succeeded" && next.errorCode)) {
+      report({code:next.errorCode || "ASR_FAILED", path:"/asr/jobs/"+next.id},
+        next.state==="failed" ? "语音识别" : "字幕自动翻译");
+    }
     if (next.state==="succeeded") {
-      if (next.errorCode) notify("已生成字幕，自动翻译失败，可手动重试");
       done(next);
     }
   },[poll.value]);
