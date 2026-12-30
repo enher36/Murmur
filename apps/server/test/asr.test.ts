@@ -199,7 +199,7 @@ it("upgrades v4, encrypts secrets, restricts management and probes with multipar
   expect(p.hasApiKey).toBe(true);
   const db = new DatabaseSync(join(root, "test.db"), { readOnly: true });
   try {
-    expect(db.prepare("pragma user_version").get()?.user_version).toBe(5);
+    expect(db.prepare("pragma user_version").get()?.user_version).toBe(6);
     const row = db.prepare("SELECT * FROM asr_providers WHERE id=?").get(p.id)!;
     const secret = {
       keyVersion: Number(row.key_version), nonce: row.nonce as Uint8Array,

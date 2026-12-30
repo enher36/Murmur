@@ -1,9 +1,9 @@
 import { useShell } from "./mobile";
 import { useMemo, useState } from "react";
 import { ArrowLeft, Captions, Play, Search } from "lucide-react";
-import type { DiscoverDetail, DiscoverPage } from "@murmur/shared";
+import type { DiscoverDetail, DiscoverPage, DiscoverSources } from "@murmur/shared";
 import { Accordion, Cover, Select, useData } from "./ui";
-import { SourceForm } from "./Admin";
+import { SourceForm } from "./Sources";
 import { notify, time } from "./api";
 import { player } from "./player/engine";
 import { trackSpotlight } from "./spotlight";
@@ -30,7 +30,8 @@ function Tree({ dir }: { dir: Directory }) {
 }
 
 function Detail({ code, admin, query }: Props) {
-  const { value: w, placeholder } = useData<DiscoverDetail>(endpoint + "/" + code);
+  const source = new URLSearchParams(query).get("sourceId");
+  const { value: w, placeholder } = useData<DiscoverDetail>(endpoint + "/" + code + (source ? "?sourceId="+source : ""));
   const [creating, set] = useState(false);
   const dir = useMemo(() => w && directory(w, w.tracks), [w]);
   if (!w || !dir) return placeholder;
@@ -44,7 +45,7 @@ function Detail({ code, admin, query }: Props) {
         {([["circle", "社团", w.circle ? [w.circle] : []], ["va", "声优", w.vas], ["tag", "标签", w.tags]] as const)
           .map(([key, label, names]) => names.length > 0 && <div key={key} className="row">
             <small>{label}</small>
-            {names.map(name => <a key={name} href={searchLink(key, name)}>{name}</a>)}
+            {names.map(name => <a key={name} href={searchLink(key, name) + (source ? "&sourceId="+source : "")}>{name}</a>)}
           </div>)}
         <div className="row mt-5">
           <button className="primary" disabled={!dir.all.length} onClick={() => player.start(dir.all)}>
@@ -63,7 +64,32 @@ function Detail({ code, admin, query }: Props) {
 
 type Props = { code?: string; admin: boolean; query: string };
 export function Discover(props: Props) {
-  return props.code && /^RJ\d{6,10}$/.test(props.code) ? <Detail {...props} /> : <Browse query={props.query} />;
+  const {value,placeholder} = useData<DiscoverSources>("/discover/sources");
+  if (!value) return placeholder;
+  if (value.hasConfigured && !value.items.length) return <section className="grouped">
+    <h2>当前未启用 ASMR.one 源</h2>
+    {props.admin ? <a href="#sources">前往源管理开启</a> : <p>请联系管理员开启在线源。</p>}
+  </section>;
+  const params = new URLSearchParams(props.query);
+  const current = value.items.find(s=>s.id===params.get("sourceId")) ?? value.items[0];
+  if (current) {
+    params.set("sourceId",current.id);
+    if (!params.has("subtitle") && current.subtitleOnly) params.set("subtitle","1");
+  } else params.delete("sourceId");
+  const query = params.toString();
+  function switchSource(id:string) {
+    params.set("sourceId",id);
+    params.delete("page");
+    params.delete("subtitle");
+    location.hash = "discover?"+params;
+  }
+  return <>{current && <div className="row">
+    {value.items.length>1 ? <Select aria-label="当前来源" value={current.id} onChange={switchSource}>
+      {value.items.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+    </Select> : <small>{current.name}</small>}
+    {props.admin && <a href="#sources">管理源</a>}
+  </div>}
+  {props.code && /^RJ\d{6,10}$/.test(props.code) ? <Detail {...props} query={query} /> : <Browse key={current?.id} query={query} />}</>;
 }
 
 function Browse({ query }: { query: string }) {

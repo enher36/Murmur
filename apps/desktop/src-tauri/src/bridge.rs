@@ -39,6 +39,12 @@ pub struct Bridge {
 
 fn valid_path(path: &str) -> bool {
     if let Some(route) = path.strip_prefix("/api/v1/discover/asmrone/") {
+        let delimiter = if route.starts_with("cover/") { "?sourceId=" } else { "&sourceId=" };
+        let route = match route.split_once(delimiter) {
+            Some((base, id)) if (1..=128).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')) => base,
+            Some(_) => return false,
+            None => route,
+        };
         let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
         if let Some(id) = route.strip_prefix("cover/") {
             return digits(id);
@@ -249,6 +255,9 @@ mod tests {
     fn discovery_media_only() {
         let valid = |route: &str| valid_path(&format!("/api/v1/discover/asmrone/{route}"));
         assert!(valid("cover/123"));
+        assert!(valid("cover/123?sourceId=a-b"));
+        assert!(valid("stream?workId=123&hash=a%2Fb&sourceId=a-b"));
+        assert!(!valid("cover/123?sourceId=a&sourceId=b"));
         assert!(valid("stream?workId=123&hash=a_1-b%2Fc"));
         for bad in [
             "cover/",

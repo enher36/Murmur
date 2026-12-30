@@ -8,7 +8,8 @@ import "./workbench.css";
 const scenes = [
   ["首页","home"],["在线发现","discover"],["媒体库","library"],["作品详情","work"],
   ["全屏播放 · 封面","home","cover"],["全屏播放 · 双语字幕","home","lyrics"],
-  ["我的与错误诊断","me"],["管理后台","admin"],["登录页","auth"],["登录报错态","auth-error"],
+  ["我的与错误诊断","me"],["源管理","sources"],["管理后台","admin"],["用户与权限","users"],["账号与设备","settings"],
+  ["登录页","auth"],["登录报错态","auth-error"],["邀请码注册","register"],
   ["播放器报错态","home","error"],
 ];
 const phone = [390,844];

@@ -311,7 +311,7 @@ export function Diagnostics() {
   const entries = useSyncExternalStore(subscribeErrors, getErrors, getErrors);
   const [open, show] = useState(false);
   return <>
-    <button className="diagnostics" onClick={() => show(true)}>错误日志与诊断
+    <button className="diagnostics" onClick={() => show(true)}><TriangleAlert/>错误日志与诊断
       {!!entries.length && <mark>{entries.length}</mark>}
     </button>
     {open && <Modal title="错误日志与诊断" close={() => show(false)}>

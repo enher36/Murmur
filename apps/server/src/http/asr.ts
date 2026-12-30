@@ -1,3 +1,4 @@
+import { resolveSource } from "../scraping/discovery-source.js";
 import * as api from "@murmur/shared";
 import type { ServerResponse } from "node:http";
 import { AsrClient, buildTestWav } from "../asr/client.js";
@@ -90,7 +91,8 @@ export function asrRoutes(app: App, queue: AsrQueue) {
       const input = api.DiscoverTranscribeInput.parse(body);
       const work = Number(input.workId);
       if (!Number.isSafeInteger(work)) throw Error("BAD_ID");
-      const ephemeralKey = "asmrone:" + work + ":" + input.hash;
+      const { id } = resolveSource(app, input.sourceId);
+      const ephemeralKey = "asmrone:" + work + ":" + input.hash + (id ? ":" + id : "");
       result = repo.enqueue({ ephemeralKey }, provider(input), input);
     } else throw Error("NOT_FOUND");
     queue.pump();

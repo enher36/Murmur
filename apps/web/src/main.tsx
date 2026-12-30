@@ -3,21 +3,24 @@ import { AuthPage } from "./AuthPage";
 import { Me, MobileNav } from "./Shell";
 import { useShell, syncStatusBar, isMobile } from "./mobile";
 import { clearDesktop, isDesktop } from "./desktop";
+import { forgetToken, restoreSession } from "./auth";
+import { AccountSettings } from "./AccountSettings";
 import { useLayoutEffect, useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { switchTheme } from "./theme";
 import { Discover } from "./Discover";
-import { Compass, House, LibraryBig, Heart, ListMusic, Server, Settings } from "lucide-react";
-import type { User } from "@murmur/shared";
-import { api, base, bearer, session, notify, report, Failure } from "./api";
+import { Sources } from "./Sources";
+import { HardDrive, Compass, House, LibraryBig, Heart, ListMusic, Server, Settings } from "lucide-react";
+import type { AuthStatus, User } from "@murmur/shared";
+import { api, base, bearer, session, notify, report } from "./api";
 import { Home, Library, Detail } from "./Library";
 import { Lists } from "./Lists";
 import { Admin } from "./Admin";
 import { player } from "./player/engine";
 import { Panel } from "./player/Panel";
 import type { ErrorEntry } from "./errors";
-import { Diagnostics, ErrorBox, ErrorBoundary, Action, Accordion, SegmentedTabs, Toast, Skeleton } from "./ui";
+import { Diagnostics, ErrorBox, ErrorBoundary, Accordion, SegmentedTabs, Toast, Skeleton } from "./ui";
 import "./style.css";
 
 function Connection() {
@@ -42,8 +45,11 @@ function Connection() {
             )
               return notify("请填写不含凭据和查询参数的 HTTP(S) 地址");
           }
+          // A token belongs to one server/mode; never replay it after switching.
+          const nextMode = isMobile() || isDesktop() || data.has("bearer") ? "bearer" : "cookie";
+          if (value.replace(/\/+$/, "") !== base || nextMode !== "bearer") forgetToken();
           localStorage.setItem("server", value.replace(/\/+$/, ""));
-          localStorage.setItem("mode", isMobile() || isDesktop() || data.has("bearer") ? "bearer" : "cookie");
+          localStorage.setItem("mode", nextMode);
           location.reload();
         }}
       >
@@ -59,7 +65,7 @@ function Connection() {
         <label>
           <input type="checkbox" name="bearer" defaultChecked={bearer} disabled={isDesktop() || isMobile()} /> 使用 Bearer 模式
         </label>
-        <small>跨域需要服务端允许当前来源。Bearer 令牌只保存在内存中，刷新后需重新登录。</small>
+        <small>跨域需要服务端允许当前来源。Bearer 模式下勾选「记住登录状态」会把令牌保存在本机，退出登录、令牌失效或更换服务器地址时自动清除；不勾选则只保存在内存中。</small>
         <button className={shell && !base && isMobile() ? "primary" : ""}>保存并重新加载</button>
       </form>
   );
@@ -71,6 +77,7 @@ const nav = [
   ["library", "作品库", LibraryBig],
   ["favorites", "收藏", Heart],
   ["lists", "歌单", ListMusic],
+  ["sources", "源管理", HardDrive],
   ["admin", "管理", Server],
   ["settings", "设置", Settings],
 ] as const;
@@ -88,7 +95,11 @@ history.replaceState({...history.state, murmurEntry:true}, "");
 
 function App() {
   const shell = useShell();
-  useLayoutEffect(()=>{root.toggleAttribute("data-shell", shell)},[shell]);
+  useLayoutEffect(()=>{
+    root.toggleAttribute("data-shell", shell);
+    if (shell) root.dataset.platform = "ios";
+    else delete root.dataset.platform;
+  },[shell]);
   const [theme, changeTheme] = useState(root.dataset.theme!);
   useEffect(()=>syncStatusBar(theme),[theme]);
   useEffect(() => {
@@ -114,7 +125,7 @@ function App() {
       });
     }} />;
   const [user, login] = useState<User>(),
-    [setup, set] = useState<boolean>(),
+    [status, setStatus] = useState<AuthStatus>(),
     [error, fail] = useState<ErrorEntry>();
   const [hash, route] = useState(location.hash);
   const [path, query = ""] = hash.slice(1).split("?");
@@ -124,24 +135,16 @@ function App() {
     player.reset();
     void clearDesktop().catch(report);
     session.csrfToken = session.token = "";
+    forgetToken();
     login(undefined);
-    set(false);
+    setStatus((s) => s && { ...s, needsSetup: false });
   }
   useEffect(() => {
     async function init() {
       if (isMobile() && !base) return;
-      if (isDesktop()) await clearDesktop();
-      const { needsSetup } = await api<{ needsSetup: boolean }>("/auth/status");
-      if (!needsSetup && !bearer) {
-        try {
-          const me = await api<User & { csrfToken: string }>("/auth/me");
-          session.csrfToken = me.csrfToken;
-          login(me);
-        } catch (e) {
-          if (!(e instanceof Failure && e.status === 401)) throw e;
-        }
-      }
-      set(needsSetup);
+      const { status: next, user: me } = await restoreSession();
+      if (me) login(me);
+      setStatus(next);
     }
     init().catch((e) => fail(report(e, "连接服务器")));
     const change = () => {
@@ -171,10 +174,10 @@ function App() {
               <small>服务器 · {base || location.origin}</small>
               <ErrorBox error={error} retry={() => location.reload()} label="重新连接" />
             </>
-          ) : setup === undefined ? (
+          ) : status === undefined ? (
             <Skeleton />
           ) : (
-            <AuthPage setup={setup} login={login} />
+            <AuthPage setup={status.needsSetup} login={login} registrationMode={status.registrationMode} />
           )}
           <Connection />
         </section>
@@ -185,7 +188,7 @@ function App() {
       {shell ? <MobileNav page={page} id={id}/> : <nav aria-label="主导航">
         {logo}
         {nav
-          .filter(([key]) => key !== "admin" || admin)
+          .filter(([key]) => !["admin","sources"].includes(key) || admin)
           .map(([key, title, Icon]) => (
             <a
               key={key}
@@ -199,7 +202,7 @@ function App() {
         {appearance}
       </nav>}
       <main key={hash}>
-        {page === "me" ? <Me login={user.login} admin={admin} server={base || location.origin} appearance={appearance} logout={logout}/> : page === "discover" ? (
+        {page === "me" ? <Me login={user.login} admin={admin} single={user.singleUserMode} server={base || location.origin} appearance={appearance} logout={logout}/> : page === "discover" ? (
           <Discover code={id} query={query} admin={admin} />
         ) : page === "library" || page === "favorites" ? (
           <Library query={query} favorites={page === "favorites"} />
@@ -207,15 +210,12 @@ function App() {
           <Detail id={id} admin={admin} />
         ) : page === "lists" ? (
           <Lists />
-        ) : page === "admin" && admin ? (
-          <Admin />
+        ) : page === "sources" && admin ? <Sources/> : page === "admin" && admin ? (
+          <Admin me={user.id} tab={new URLSearchParams(query).get("tab") ?? undefined} />
         ) : page === "settings" ? (
           <>
             <h1>个人<span>设置</span></h1>{appearance}
-            <h2>
-              {user.login} · {admin ? "管理员" : "用户"}
-            </h2>
-            <Action run={logout}>退出登录</Action>
+            <AccountSettings user={user} server={base || location.origin} logout={logout} />
             <Connection />
             <Diagnostics />
           </>

@@ -97,7 +97,7 @@ beforeAll(async () => {
   );
   server = createHttpServer(app);
   base = await listen(server.server);
-  expect(await api("auth/status")).toEqual({ needsSetup: true });
+  expect(await api("auth/status")).toEqual({ needsSetup: true, registrationMode: "closed", singleUserMode: false });
   await api("auth/setup", "POST", login, "", 201);
   app.db.accounts.addUser("guest", String(app.db.accounts.user("admin")!.password_hash));
   admin = (await api("auth/login", "POST", login)).token;
@@ -386,6 +386,8 @@ it("limits Range and HEAD tickets to one resource and one live session", async (
 
 it("accepts only canonical media ticket paths", async () => {
   for (const route of ["tracks/x/stream", "works/x/cover", "discover/asmrone/cover/123",
+    "discover/asmrone/cover/123?sourceId=a-b",
+    "discover/asmrone/stream?workId=12&hash=a%2Fb&sourceId=a-b",
     "discover/asmrone/stream?workId=12&hash=a%2Fb"])
     await api("media/ticket", "POST", { path: "/api/v1/" + route });
   for (const route of ["auth/me", "tracks/../stream", "works/%2e%2e/cover", "tracks/x/stream?delivery=auto",

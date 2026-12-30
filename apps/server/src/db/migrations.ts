@@ -338,4 +338,30 @@ CREATE UNIQUE INDEX active_asr_track ON asr_jobs(track_id)
 CREATE UNIQUE INDEX active_asr_ephemeral ON asr_jobs(ephemeral_key)
   WHERE ephemeral_key IS NOT NULL AND state IN ('queued','running','translating');
 CREATE INDEX queued_asr ON asr_jobs(state,created_at);`,
+`CREATE TABLE auth_settings (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  registration_mode TEXT NOT NULL DEFAULT 'closed' CHECK(registration_mode IN ('closed','invite','open')),
+  single_user_mode INTEGER NOT NULL DEFAULT 0 CHECK(single_user_mode IN (0,1)),
+  updated_at INTEGER NOT NULL
+) STRICT;
+INSERT INTO auth_settings(id,updated_at) VALUES(1,CAST(unixepoch('subsec')*1000 AS INTEGER));
+CREATE TABLE invites (
+  id TEXT PRIMARY KEY,
+  code_hash TEXT NOT NULL UNIQUE,
+  code_prefix TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('admin','user')),
+  note TEXT,
+  max_uses INTEGER NOT NULL DEFAULT 1 CHECK(max_uses >= 1),
+  used_count INTEGER NOT NULL DEFAULT 0 CHECK(used_count >= 0),
+  expires_at INTEGER,
+  revoked_at INTEGER,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL
+) STRICT;
+ALTER TABLE sessions ADD COLUMN device_name TEXT;
+ALTER TABLE sessions ADD COLUMN ip TEXT;
+ALTER TABLE sessions ADD COLUMN created_at INTEGER;
+ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER;
+ALTER TABLE users ADD COLUMN created_at INTEGER;
+CREATE INDEX sessions_user ON sessions(user_id,expires_at);`,
 ];

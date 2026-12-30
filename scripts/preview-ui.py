@@ -14,6 +14,12 @@ ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "apps/web/dist"
 OUTPUT = ROOT / "preview-captures"
 CASES = [
+    *[(f"{device}-sources-{theme}", "源管理 · "+label, "sources", "mini", ".source-card")
+      for device in ("mobile","tablet","desktop") for theme,label in (("dark","深色"),("light","浅色"))],
+    ("mobile-source-scan-dark", "扫描进度", "sources", "none", ".source-card"),
+    ("mobile-source-add-light", "添加源", "sources", "none", ".source-card"),
+    ("desktop-source-switch-dark", "切换在线源", "sources", "none", ".source-card"),
+    ("mobile-source-off-dark", "全部停用", "sources", "none", ".source-card"),
     ("mobile-home-dark", "首页", "home", "mini", "article img"),
     ("mobile-discover-dark", "在线发现", "discover", "mini", ".discovery-cards img"),
     ("mobile-player-cover-dark", "全屏播放 · 封面", "home", "cover", ".artwork img"),
@@ -22,7 +28,19 @@ CASES = [
     ("mobile-auth-error-dark", "登录报错", "auth-error", "none", ".auth .error-box"),
     ("desktop-home-dark", "桌面首页 · 深色", "home", "mini", "article img"),
     ("desktop-home-light", "桌面首页 · 浅色", "home", "mini", "article img"),
+    *[(f"{device}-users-{theme}", "用户与权限 · "+label, "users", "mini", ".users-admin .entity-row")
+      for device, theme, label in (("mobile","dark","深色"),("mobile","light","浅色"),("tablet","dark","深色"),
+                                   ("desktop","dark","深色"),("desktop","light","浅色"))],
+    ("desktop-users-invite-dark", "生成邀请码 · 一次性明文", "users", "none", ".users-admin .entity-row"),
+    ("mobile-users-create-light", "创建用户弹窗", "users", "none", ".users-admin .entity-row"),
+    *[(f"{device}-settings-{theme}", "账号与设备 · "+label, "settings", "mini", ".devices .entity-row")
+      for device, theme, label in (("mobile","dark","深色"),("mobile","light","浅色"),("tablet","dark","深色"),
+                                   ("desktop","dark","深色"),("desktop","light","浅色"))],
+    *[(f"{device}-register-{theme}", "邀请码注册 · "+label, "register", "none", ".auth input[name=inviteCode]")
+      for device, theme, label in (("mobile","dark","深色"),("mobile","light","浅色"),("tablet","dark","深色"),
+                                   ("desktop","light","浅色"))],
 ]
+ACCOUNT_SCENES = ("-users-", "-settings-", "-register-")
 
 
 class StaticHandler(SimpleHTTPRequestHandler):
@@ -58,7 +76,7 @@ def capture(browser, base):
     cards = []
     for name, label, scene, player, selector in CASES:
         mobile = name.startswith("mobile")
-        width, height = (390, 844) if mobile else (1440, 900)
+        width, height = (390, 844) if mobile else (900, 1024) if name.startswith("tablet") else (1440, 900)
         theme = name.split("-")[-1]
         params = urlencode(dict(preview=1, mobile=int(mobile), scene=scene, player=player, theme=theme))
         page = browser.new_page(viewport=dict(width=width, height=height),
@@ -70,8 +88,46 @@ def capture(browser, base):
         page.locator(selector).first.wait_for(timeout=10000)
         page.wait_for_function("""theme => document.documentElement.dataset.theme === theme &&
             [...document.images].every(img => img.complete && img.naturalWidth > 0)""", arg=theme, timeout=8000)
+        if name == "mobile-source-scan-dark":
+            card = page.locator(".source-card").first
+            card.get_by_role("button", name="测试连接").click()
+            page.get_by_text("连接正常", exact=False).first.wait_for()
+            card.get_by_role("button", name="扫描入库").click()
+            card.locator(".vm-beacon").wait_for()
+        elif name == "mobile-source-add-light":
+            page.get_by_role("button", name="添加源").click()
+            page.get_by_text("ASMR.one 在线源", exact=True).wait_for()
+        elif name == "desktop-source-switch-dark":
+            page.get_by_role("button", name="WebDAV", exact=True).click()
+            assert page.locator(".source-card").count() == 1
+            page.get_by_role("button", name="全部", exact=True).click()
+            page.get_by_role("button", name="启用", exact=True).click()
+            page.locator(".source-card").nth(1).get_by_role("link", name="在线浏览").click()
+            page.locator(".discovery-cards img").first.wait_for()
+            assert "sourceId=" in page.url
+        elif name == "mobile-source-off-dark":
+            page.locator(".source-card").first.get_by_role("button", name="停用").click()
+            page.locator(".source-card").first.get_by_role("button", name="启用").wait_for()
+            page.locator('nav a[href="#discover"]').click()
+            page.get_by_text("当前未启用 ASMR.one 源").wait_for()
+        elif name == "desktop-users-invite-dark":
+            page.get_by_role("button", name="生成邀请码").click()
+            page.locator(".invite-code code").wait_for()
+            assert page.locator(".invite-code code").inner_text().startswith("MRM-")
+            page.locator(".invite-code").scroll_into_view_if_needed()
+        elif name == "mobile-users-create-light":
+            page.get_by_role("button", name="创建用户").click()
+            page.locator("dialog[open] input[name=login]").wait_for()
+        page.wait_for_function("[...document.images].every(img => img.complete && img.naturalWidth > 0)")
         page.evaluate("document.fonts.ready")
-        page.screenshot(path=OUTPUT / (name + ".png"), animations="disabled")
+        account = any(part in name for part in ACCOUNT_SCENES)
+        if "source" in name or account:
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
+        full = account and "register" not in name and name not in ("desktop-users-invite-dark", "mobile-users-create-light")
+        page.screenshot(path=OUTPUT / (name + ".png"), animations="disabled", full_page=full)
+        if name == "mobile-source-scan-dark":
+            card.get_by_role("button", name="取消扫描").click()
+            card.locator(".vm-beacon").wait_for(state="hidden")
         if errors:
             raise RuntimeError((name, errors))
         page.close()

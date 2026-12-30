@@ -2,7 +2,7 @@ import { cachedCues } from "../asr/queue.js";
 import * as api from "@murmur/shared";
 import type { ServerResponse } from "node:http";
 import type { App } from "../scraping/types.js";
-import { AsmrOneClient } from "../scraping/asmrone-client.js";
+import { resolveSource } from "../scraping/discovery-source.js";
 import { Translator } from "../translation/translator.js";
 import { librarySubtitle } from "./media.js";
 import { onlineSubtitle } from "./discover.js";
@@ -55,7 +55,7 @@ export function translationRoutes(app: App, engine = new Translator(app)) {
     } else if (route === "discover/asmrone/subtitle/translate") {
       const input = api.DiscoverTranslateInput.parse(body);
       options = input;
-      const client = new AsmrOneClient(app.http, app.config.asmroneBaseUrls);
+      const client = resolveSource(app, input.sourceId).client;
       cues = (await onlineSubtitle(client, String(input.workId), input.hash, signal)).cues;
     } else throw Error("NOT_FOUND");
     const { translations, ...meta } = await engine.translate(cues, options, signal);

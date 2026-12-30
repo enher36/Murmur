@@ -213,6 +213,7 @@ it("supports legacy metadata, source_id precedence and all age categories", asyn
 it("creates a bounded query source through the admin API", async () => {
   const a = app.db.accounts,
     admin = a.createSession(a.addUser("admin", "unused", "admin"), "test", Date.now() + 60000);
+  expect(await (await get("/api/v1/discover/sources")).json()).toEqual({hasConfigured:false,items:[]});
   const create = (maxWorks: number) =>
     fetch(base + "/api/v1/sources", {
       method: "POST",
@@ -236,6 +237,32 @@ it("creates a bounded query source through the admin API", async () => {
   const p = await app.provider(data.id);
   expect((await p.list("")).items).toHaveLength(1);
   expect(calls.at(-1)).toContain("/api/search/%24va%3AVoice%24?page=1&pageSize=1&subtitle=1");
+  expect(await (await get("/api/v1/discover/sources")).json()).toEqual({
+    hasConfigured:true,items:[{id:data.id,name:"VA",mirrorCount:1,subtitleOnly:true}],
+  });
+  const start = calls.length;
+  const list = DiscoverPage.parse(await (await get("works?sourceId="+data.id)).json());
+  expect(calls.slice(start)).toHaveLength(1);
+  expect(list.items[0].coverPath).toContain("?sourceId="+data.id);
+  const detail = DiscoverDetail.parse(await (await get("works/"+code+"?sourceId="+data.id)).json());
+  expect(detail.tracks[0].children[0].streamPath).toContain("&sourceId="+data.id);
+  expect(detail.tracks[0].children[1].subtitlePath).toContain("&sourceId="+data.id);
+  expect((await get("works?sourceId=missing")).status).toBe(404);
+  const toggle = async (enabled:boolean) => {
+    const result = await fetch(base+"/api/v1/sources/"+data.id,{
+      method:"PATCH",headers:{authorization:"Bearer "+admin,"content-type":"application/json"},
+      body:JSON.stringify({enabled}),
+    });
+    expect(await result.json()).toMatchObject({enabled,workCount:0});
+  };
+  await toggle(false);
+  expect(await (await get("/api/v1/discover/sources")).json()).toEqual({hasConfigured:true,items:[]});
+  for (const path of ["works","works?sourceId="+data.id]) {
+    const disabled=await get(path);
+    expect(disabled.status).toBe(503);
+    expect(await disabled.text()).toContain("SOURCE_DISABLED");
+  }
+  await toggle(true);
   const edited = await fetch(base + "/api/v1/sources/" + data.id, {
     method: "PATCH",
     headers: { authorization: "Bearer " + admin, "content-type": "application/json" },
@@ -264,6 +291,10 @@ it("lists, scans and refreshes expired signed URLs once while preserving Range",
   expect(await p.stat(file.key)).toMatchObject({ size: 6, durationMs: 4000 });
   expired = true;
   expect((await scanLibrary(app.db.library, source, p)).added).toBe(1);
+  const accounts=app.db.accounts;
+  const admin=accounts.createSession(accounts.addUser("counts","unused","admin"),"test",Date.now()+60000);
+  const view=await fetch(base+"/api/v1/sources/"+source,{headers:{authorization:"Bearer "+admin}});
+  expect(await view.json()).toMatchObject({workCount:1});
   const track = app.db.library.tracks(String(app.db.library.works(source)[0].id))[0];
   expect(app.db.library.subtitles(String(track.id))).toHaveLength(1);
   const r = await p.openRead(file.key, { range: { start: 1, end: 3 } });

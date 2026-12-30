@@ -163,10 +163,10 @@ it("migrates once, initializes only once and stores encrypted secrets", async ()
   again.close();
   const raw = new DatabaseSync(file);
   try {
-    expect(raw.prepare("pragma user_version").get()?.user_version).toBe(5);
+    expect(raw.prepare("pragma user_version").get()?.user_version).toBe(6);
     expect(raw.prepare("pragma journal_mode").get()?.journal_mode).toBe("wal");
     expect(raw.prepare("pragma foreign_key_check").all()).toEqual([]);
-    expect(raw.prepare("select count(*) n from sqlite_schema where type='table'").get()?.n).toBe(26);
+    expect(raw.prepare("select count(*) n from sqlite_schema where type='table'").get()?.n).toBe(28);
   } finally {
     raw.close();
   }

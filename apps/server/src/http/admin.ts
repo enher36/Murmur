@@ -5,7 +5,8 @@ import type { CloudDriveAdapter } from "../storage/types.js";
 import { scanLibrary } from "../library/scanner.js";
 import { ScrapeQueue } from "../scraping/pipeline.js";
 import type { App } from "../scraping/types.js";
-import { source, scan, job, need, views, pagination, seal, unseal } from "./views.js";
+import { mirrors } from "../scraping/asmrone-client.js";
+import { source as sourceView, scan, job, need, views, pagination, seal, unseal } from "./views.js";
 const strings = z.array(z.string().trim().min(1));
 const manual = z
   .strictObject({
@@ -67,6 +68,7 @@ export class Admin {
   ) {
     const { db, config, registry } = this.app,
       { sources: s, metadata: m, library: l } = db;
+    const source = (row: Parameters<typeof sourceView>[0]) => sourceView(row, config.asmroneBaseUrls ?? mirrors);
     const { page, limit, last, encode } = pagination(url, user);
     const path = url.pathname.slice(8),
       q = url.searchParams;
@@ -82,13 +84,24 @@ export class Admin {
     };
     switch (route) {
       case "GET sources":
-        return page(s.list(), source);
+        return page(s.withCounts(), source);
       case "POST sources":
       case "PATCH sources/:id": {
         const old = method === "PATCH" ? need(s.get(id)) : undefined;
         const patch = old ? api.SourceInput.partial().extend({
+          enabled: z.boolean().optional(),
           clearOptions: z.array(z.enum(["query", "baseUrls"])).optional(),
         }).parse(body) : undefined;
+        const toggle = () => {
+          if (patch?.enabled === undefined) return;
+          if (!patch.enabled)
+            for (const t of this.scans.values()) if (t.source === id) t.controller.abort();
+          s.setEnabled(id, patch.enabled);
+        };
+        if (patch?.enabled !== undefined && Object.keys(patch).length === 1) {
+          toggle();
+          return source(need(s.withCounts(id)[0]));
+        }
         const input = api.SourceInput.parse(
           old
             ? {
@@ -126,7 +139,7 @@ export class Admin {
             local.dispose();
           }
         }
-        if (old && (old.kind !== data.kind || !old.enabled)) throw Error("BAD_PROVIDER");
+        if (old && old.kind !== data.kind) throw Error("BAD_PROVIDER");
         if (
           old?.secret_ref &&
           !credentials &&
@@ -138,16 +151,18 @@ export class Admin {
           throw Error("BAD_CREDENTIAL_SCOPE");
         const key = old ? id : s.create(data);
         if (old && !s.update(key, data)) throw Error("VERSION_CONFLICT");
-        if (credentials) s.saveSecret(key, config.key!, config.keyVersion, credentials);
+        if (patch?.enabled) toggle();
+        if (credentials) s.saveSecret(key, config.key!, config.keyVersion, credentials, false, true);
+        if (patch?.enabled === false) toggle();
         if (!old) res.statusCode = 201;
-        return source(need(s.get(key)));
+        return source(need(s.withCounts(key)[0]));
       }
       case "GET sources/:id":
-        return source(need(s.get(id)));
+        return source(need(s.withCounts(id)[0]));
       case "DELETE sources/:id":
         need(s.get(id));
         for (const t of this.scans.values()) if (t.source === id) t.controller.abort();
-        s.disable(id);
+        s.remove(id);
         return;
       case "POST sources/:id/probe":
         return (await this.app.provider(id, signal)).probe(signal);
@@ -171,7 +186,7 @@ export class Admin {
         const key = need([...this.pending].find(([, state]) => state === q.get("state")))[0];
         await (await cloud(key)).completeAuth(url.href, session);
         this.pending.delete(key);
-        return source(need(s.get(key)));
+        return source(need(s.withCounts(key)[0]));
       }
       case "POST sources/:id/oauth/revoke":
         await (await cloud(id)).revoke();

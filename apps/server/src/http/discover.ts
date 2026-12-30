@@ -24,7 +24,7 @@ function numeric(s: string) {
   if (!/^\d+$/.test(s) || !Number.isSafeInteger(+s)) throw Error("BAD_ID");
   return +s;
 }
-function summary(d: RemoteWork): DiscoverWork {
+function summary(d: RemoteWork, suffix: string): DiscoverWork {
   const f = workFields(d);
   return {
     id: d.id,
@@ -37,14 +37,14 @@ function summary(d: RemoteWork): DiscoverWork {
     rating: (f.rating as string) ?? null,
     duration: d.duration ?? null,
     hasSubtitle: d.has_subtitle === true,
-    coverPath: prefix + "cover/" + d.id,
+    coverPath: prefix + "cover/" + d.id + suffix,
   };
 }
-function tree(id: number, nodes: RemoteNode[]): DiscoverNode[] {
+function tree(id: number, nodes: RemoteNode[], suffix: string): DiscoverNode[] {
   return nodes.map((n) => {
     const query =
       n.hash && /^[\w/-]{1,128}$/.test(n.hash)
-        ? "?workId=" + id + "&hash=" + encodeURIComponent(n.hash)
+        ? "?workId=" + id + "&hash=" + encodeURIComponent(n.hash) + suffix
         : null;
     return {
       type: n.type,
@@ -54,7 +54,7 @@ function tree(id: number, nodes: RemoteNode[]): DiscoverNode[] {
       duration: n.duration ?? null,
       streamPath: query && n.type === "audio" ? prefix + "stream" + query : null,
       subtitlePath: query && subtitleFormat(n) ? prefix + "subtitle" + query : null,
-      children: tree(id, n.children ?? []),
+      children: tree(id, n.children ?? [], suffix),
     };
   });
 }
@@ -104,7 +104,7 @@ async function send(
   } else await pipeline(up, res, { signal });
 }
 export async function discover(
-  client: AsmrOneClient,
+  { client, subtitleOnly }: { client: AsmrOneClient; subtitleOnly: boolean },
   req: IncomingMessage,
   res: ServerResponse,
   url: URL,
@@ -113,6 +113,8 @@ export async function discover(
   const path = url.pathname.slice(prefix.length),
     head = req.method === "HEAD",
     params = Object.fromEntries(url.searchParams);
+  const suffix = params.sourceId ? "?sourceId=" + encodeURIComponent(params.sourceId) : "";
+  delete params.sourceId;
   if (!head && path === "works") {
     const {
       q,
@@ -120,14 +122,14 @@ export async function discover(
       pageSize = 20,
       order = q ? "dl_count" : "release",
       sort = "desc",
-      subtitle = "0",
+      subtitle = subtitleOnly ? "1" : "0",
     } = DiscoverQuery.parse(params);
     const options = { page, pageSize, order, sort, subtitle };
     const result = q
       ? await client.searchWorks(q, options, signal)
       : await client.listWorks(options, signal);
     return {
-      items: result.works.slice(0, pageSize).map(summary),
+      items: result.works.slice(0, pageSize).map(d => summary(d, suffix)),
       page,
       pageSize,
       total: result.pagination?.totalCount ?? null,
@@ -138,9 +140,9 @@ export async function discover(
     if (!/^(RJ\d{6,10}|\d+)$/.test(code)) throw Error("BAD_CODE");
     const d = await client.workInfo(code, signal);
     return {
-      ...summary(d),
+      ...summary(d, suffix),
       summary: d.description ?? d.summary ?? null,
-      tracks: tree(d.id, await client.tracks(d.id, signal)),
+      tracks: tree(d.id, await client.tracks(d.id, signal), suffix.replace("?", "&")),
     };
   }
   if (path.startsWith("cover/"))

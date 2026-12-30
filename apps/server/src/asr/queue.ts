@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { parseSubtitle, type AsrJob } from "@murmur/shared";
 import { availableTrack } from "../http/media.js";
-import { AsmrOneClient, flatten } from "../scraping/asmrone-client.js";
+import { resolveSource } from "../scraping/discovery-source.js";
+import { flatten } from "../scraping/asmrone-client.js";
 import { bounded, readFilePart } from "../scraping/local-parser.js";
 import { storeSubtitle, subtitlePath } from "../scraping/subtitle-sync.js";
 import type { App } from "../scraping/types.js";
@@ -26,8 +27,8 @@ async function audio(app: App, job: AsrJob, max: number, signal: AbortSignal) {
       data: await readFilePart(provider, name, max, signal),
     };
   }
-  const [, work, hash] = job.ephemeralKey!.split(":");
-  const remote = new AsmrOneClient(app.http, app.config.asmroneBaseUrls);
+  const [, work, hash, sourceId] = job.ephemeralKey!.split(":");
+  const remote = resolveSource(app, sourceId).client;
   const nodes = await remote.tracks(Number(work), signal);
   const node = Array.from(flatten(nodes)).find((n) => n.type === "audio" && n.hash === hash);
   if (!node?.mediaStreamUrl) throw Error("NOT_FOUND");

@@ -13,7 +13,7 @@ vi.mock("../src/player/engine",()=>({
 }));
 vi.mock("../src/ui", async original=>({
   ...await original<typeof import("../src/ui")>(),
-  useData:(path:string)=>({value:path.endsWith("/cues") ?
+  useData:(path:string)=>({value:path==="/discover/sources" ? {hasConfigured:false,items:[]} : path.endsWith("/cues") ?
     {cues:[{startMs:0,endMs:2000,text:"浪花"}]}:undefined}),
 }));
 afterEach(()=>vi.unstubAllGlobals());

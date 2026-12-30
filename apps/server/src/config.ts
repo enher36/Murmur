@@ -43,6 +43,7 @@ const envSchema = z.object({
   MURMUR_ALLOW_PRIVATE_HOSTS: z.string().default(""),
   MURMUR_ALLOW_FAKE_IP: z.string().default("false").transform((s) => s === "1" || s === "true"),
   MURMUR_LOCAL_ROOTS: z.string().default(""),
+  MURMUR_SINGLE_USER: z.string().default("false").transform((s) => s === "1" || s === "true"),
 });
 export function loadConfig(env?: NodeJS.ProcessEnv) {
   if (!env && existsSync(".env")) process.loadEnvFile();
@@ -89,5 +90,6 @@ export function loadConfig(env?: NodeJS.ProcessEnv) {
     allowPrivateHosts,
     allowFakeIp: e.MURMUR_ALLOW_FAKE_IP,
     roots,
+    singleUser: e.MURMUR_SINGLE_USER,
   };
 }

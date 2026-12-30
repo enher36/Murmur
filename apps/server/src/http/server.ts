@@ -7,7 +7,7 @@ import { extname } from "node:path";
 import { ZodError } from "zod";
 import * as api from "@murmur/shared";
 import { resolveInside } from "../security/path-guard.js";
-import { verifyPassword, randomToken, tokenDigest } from "../security/crypto.js";
+import { verifyPassword, hashPassword, randomToken, tokenDigest } from "../security/crypto.js";
 import { StorageError } from "../storage/types.js";
 import type { App } from "../scraping/types.js";
 import { AsrQueue } from "../asr/queue.js";
@@ -16,10 +16,11 @@ import { asrRoutes } from "./asr.js";
 import { translationRoutes } from "./translation.js";
 import { Admin } from "./admin.js";
 import { discover } from "./discover.js";
-import { AsmrOneClient } from "../scraping/asmrone-client.js";
+import { discoverySources, resolveSource } from "../scraping/discovery-source.js";
 import { media } from "./media.js";
 import { personalRoutes } from "./personal.js";
 import { pagination, views, progress, resume } from "./views.js";
+import { SINGLE_USER_SESSION, isUserRoute, userRoutes } from "./users.js";
 
 async function json(req: IncomingMessage) {
   const chunks: Buffer[] = [];
@@ -52,6 +53,14 @@ const errors: Record<string, number> = {
   UNAUTHORIZED: 401,
   FORBIDDEN: 403,
   ALREADY_CONFIGURED: 409,
+  LOGIN_EXISTS: 409,
+  LAST_ADMIN: 409,
+  CANNOT_MODIFY_SELF: 409,
+  SETUP_REQUIRED: 409,
+  ENV_SINGLE_USER: 409,
+  INVALID_PASSWORD: 400,
+  INVALID_INVITE: 400,
+  REGISTRATION_CLOSED: 403,
   VERSION_CONFLICT: 409,
   REVISION_CONFLICT: 412,
   UNSATISFIABLE: 416,
@@ -157,6 +166,18 @@ export function createHttpServer(app: App, admin = new Admin(app)) {
   const attempts = new Map<string, { until: number; count: number }>();
   const active = new Set<Promise<void>>();
   const csrf = (token: string) => tokenDigest("csrf:" + token);
+  const dropTickets = {
+    sessions(ids: Iterable<string>) {
+      const set = new Set(ids);
+      if (set.size) for (const [key, grant] of tickets) if (set.has(grant.sessionId)) tickets.delete(key);
+    },
+    user(id: string) {
+      for (const [key, grant] of tickets) if (grant.userId === id) tickets.delete(key);
+    },
+  };
+  /** The account unauthenticated requests act as, when single-user mode is on. */
+  const singleUser = () =>
+    app.config.singleUser || a.settings().singleUserMode ? a.owner() : undefined;
   async function handle(req: IncomingMessage, res: ServerResponse, signal: AbortSignal) {
     const method = req.method!,
       host = req.headers.host;
@@ -200,27 +221,36 @@ export function createHttpServer(app: App, admin = new Admin(app)) {
       // Compare the raw target before URL normalization can hide traversal or duplicate keys.
       if ((!get && !head) || !grant || grant.expiresAt <= Date.now() ||
           req.url !== grant.path + (grant.path.includes("?") ? "&" : "?") + "ticket=" + key ||
-          !a.activeSession(grant.sessionId, grant.userId))
+          !(grant.sessionId === SINGLE_USER_SESSION
+            ? singleUser()?.id === grant.userId
+            : a.activeSession(grant.sessionId, grant.userId)))
         throw Error("UNAUTHORIZED");
       url.searchParams.delete("ticket");
       res.setHeader("Referrer-Policy", "no-referrer");
       return route.startsWith("discover/asmrone/")
-        ? discover(new AsmrOneClient(app.http, app.config.asmroneBaseUrls), req, res, url, signal)
+        ? discover(resolveSource(app, url.searchParams.get("sourceId")), req, res, url, signal)
         : media(app, admin.queue.pipeline.covers, req, res, url, signal);
     }
     if (get && route === "health") return { ok: true };
     if (get && route === "openapi.json") return api.buildOpenApiDocument();
-    if (get && route === "auth/status") return { needsSetup: a.needsSetup() };
+    if (get && route === "auth/status")
+      return {
+        needsSetup: a.needsSetup(),
+        registrationMode: a.settings().registrationMode,
+        singleUserMode: !!singleUser(),
+      };
     const cross = !!h.origin && h.origin !== origin;
+    const hasBearer = /^Bearer \S+$/i.test(h.authorization ?? "");
+    const publicAuth = route === "auth/login" || route === "auth/register";
     if (
       write &&
       cross &&
       (!allowed ||
         route === "auth/setup" ||
-        (route !== "auth/login" && !/^Bearer \S+$/i.test(h.authorization ?? "")))
+        (!publicAuth && !hasBearer && !singleUser()))
     )
       throw Error("FORBIDDEN");
-    if (method === "POST" && (route === "auth/setup" || route === "auth/login")) {
+    if (method === "POST" && (route === "auth/setup" || publicAuth)) {
       const ip = req.socket.remoteAddress ?? "";
       if (
         route === "auth/setup" &&
@@ -241,35 +271,70 @@ export function createHttpServer(app: App, admin = new Admin(app)) {
         res.statusCode = 201;
         return { id, login, role: "admin" };
       }
-      const { login, password, deviceId } = api.Login.parse(body),
+      const issue = (row: Record<string, unknown>, deviceId: string, deviceName?: string) => {
+        const expiresAt = now + 30 * 86400000,
+          token = a.createSession(String(row.id), deviceId, expiresAt, { deviceName, ip });
+        const web = body.mode === "cookie" || (!!h.origin && body.mode !== "bearer");
+        if (web)
+          res.setHeader(
+            "Set-Cookie",
+            "session=" +
+              token +
+              "; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000" +
+              (origin.startsWith("https:") ? "; Secure" : ""),
+          );
+        return {
+          user: api.User.parse(row),
+          expiresAt,
+          ...(web ? { csrfToken: csrf(token) } : { token }),
+        };
+      };
+      if (route === "auth/register") {
+        // Cheap rejections first so closed servers never spend scrypt time.
+        if (a.needsSetup()) throw Error("SETUP_REQUIRED");
+        if (a.settings().registrationMode === "closed") throw Error("REGISTRATION_CLOSED");
+        const input = api.Register.parse(body);
+        const created = a.register(input.login, await hashPassword(input.password), input.inviteCode);
+        res.statusCode = 201;
+        return issue({ ...created, login: input.login }, input.deviceId, input.deviceName);
+      }
+      const { login, password, deviceId, deviceName } = api.Login.parse(body),
         row = a.user(login);
       if (!row || row.disabled || !(await verifyPassword(password, String(row.password_hash))))
         throw Error("UNAUTHORIZED");
-      const expiresAt = now + 30 * 86400000,
-        token = a.createSession(String(row.id), deviceId, expiresAt);
-      const web = body.mode === "cookie" || (!!h.origin && body.mode !== "bearer");
-      if (web)
-        res.setHeader(
-          "Set-Cookie",
-          "session=" +
-            token +
-            "; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000" +
-            (origin.startsWith("https:") ? "; Secure" : ""),
-        );
-      return {
-        user: api.User.parse(row),
-        expiresAt,
-        ...(web ? { csrfToken: csrf(token) } : { token }),
-      };
+      return issue(row, deviceId, deviceName);
     }
     if (h.authorization && !/^Bearer \S+$/i.test(h.authorization)) throw Error("UNAUTHORIZED");
     const bearer = h.authorization?.match(/^Bearer (\S+)$/i)?.[1],
       token = bearer ?? h.cookie?.match(/(?:^|;\s*)session=([^;]+)/)?.[1];
-    const session = token && a.session(token);
-    if (!session || !token) throw Error("UNAUTHORIZED");
-    if (write && !bearer && (h.origin !== origin || h["x-csrf-token"] !== csrf(token)))
+    let session = token ? a.session(token) : undefined;
+    const synthetic = !session;
+    if (session)
+      a.touch(String(session.id), session.last_seen_at === null ? null : Number(session.last_seen_at),
+        req.socket.remoteAddress);
+    else {
+      const owner = singleUser();
+      if (!owner) throw Error("UNAUTHORIZED");
+      // No CSRF token exists without a session; rely on Origin and Fetch Metadata instead.
+      if (write && !allowed && (cross || h["sec-fetch-site"] === "cross-site")) throw Error("FORBIDDEN");
+      session = { ...owner, user_id: owner.id, id: SINGLE_USER_SESSION, device_id: SINGLE_USER_SESSION };
+    }
+    if (!synthetic && write && !bearer && (h.origin !== origin || h["x-csrf-token"] !== csrf(token!)))
       throw Error("FORBIDDEN");
     const user = String(session.user_id);
+    if (get && route === "auth/me")
+      return {
+        ...api.User.parse({ ...session, id: user }),
+        ...(synthetic ? { singleUserMode: true } : !bearer ? { csrfToken: csrf(token!) } : {}),
+      };
+    if (isUserRoute(route))
+      return userRoutes(app, method, route, write ? await json(req) : {}, res, {
+        user,
+        session: String(session.id),
+        role: String(session.role),
+        synthetic,
+        bearer: !!bearer,
+      }, dropTickets);
     if (/^asr\/jobs\/[^/]+\/translate$/.test(route))
       return translation(route, method, write ? await json(req) : {}, res, signal);
     if (route.startsWith("admin/asr/") || route.startsWith("asr/") || route.endsWith("/transcribe")) {
@@ -281,24 +346,20 @@ export function createHttpServer(app: App, admin = new Admin(app)) {
       if (route.startsWith("admin/") && session.role !== "admin") throw Error("FORBIDDEN");
       return translation(route, method, write ? await json(req) : {}, res, signal);
     }
+    if (get && route === "discover/sources") return discoverySources(app);
     if ((get || head) && route.startsWith("discover/asmrone/"))
       return discover(
-        new AsmrOneClient(app.http, app.config.asmroneBaseUrls),
+        resolveSource(app, url.searchParams.get("sourceId")),
         req,
         res,
         url,
         signal,
       );
-    if (get && route === "auth/me")
-      return {
-        ...api.User.parse({ ...session, id: user }),
-        ...(!bearer ? { csrfToken: csrf(token) } : {}),
-      };
     if (method === "POST" && route === "media/ticket") {
       const { path } = api.MediaTicketInput.parse(await json(req));
       const now = Date.now();
       const sessionId = String(session.id);
-      if (!a.activeSession(sessionId, user)) throw Error("UNAUTHORIZED");
+      if (!synthetic && !a.activeSession(sessionId, user)) throw Error("UNAUTHORIZED");
       // Fixed TTL keeps insertion order equal to expiry order.
       for (const [key, grant] of tickets) {
         if (grant.expiresAt > now) break;
@@ -310,7 +371,9 @@ export function createHttpServer(app: App, admin = new Admin(app)) {
       return { ticket, expiresAt };
     }
     if (method === "POST" && route === "auth/logout") {
-      a.logout(token);
+      // Single-user requests have no session to end.
+      if (synthetic) return;
+      a.logout(token!);
       for (const [key, grant] of tickets)
         if (grant.sessionId === session.id) tickets.delete(key);
       if (!bearer)

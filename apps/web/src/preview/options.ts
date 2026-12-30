@@ -1,4 +1,4 @@
-const scenes = ["home","discover","library","work","me","admin","auth","auth-error"] as const;
+const scenes = ["home","discover","library","work","me","sources","admin","users","settings","auth","auth-error","register"] as const;
 const players = ["none","mini","cover","lyrics","error"] as const;
 
 export function parsePreview(search: string) {

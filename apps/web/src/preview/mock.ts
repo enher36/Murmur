@@ -1,4 +1,4 @@
-import type { Work } from "@murmur/shared";
+import type { AdminUser, AuthSettings, DeviceSession, Invite, Work } from "@murmur/shared";
 import type { Player } from "../player/engine";
 import { formatError, recordError } from "../errors";
 import type { Preview } from "./options";
@@ -21,7 +21,7 @@ const works = albums.map(([title,circle,voice,tag],i) => {
     subtitles:[{id:uid(200+i*10+j),format:"lrc" as const,lang:"ja",offsetMs:0}],
   }));
   return {
-    id,title,externalCode:"RJ0"+(1234567+i),sourceId:uid(50+i%4),tracks,
+    id,title,externalCode:"RJ0"+(1234567+i),sourceId:uid([50,52,53,54][i%4]),tracks,
     summary:"夜が静かに深まる頃。戴上耳机，在左右耳交替的轻声细语里，慢慢放松。",
     circles:[named(circle,10+i)],vas:[named(voice,20+i)],tags:[named(tag,30+i),named("双耳录音",40),named("助眠",41)],
     releaseDate:"2026-09-1"+i,rating:"全年龄",confidence:0.98,state:"available",revision:1,
@@ -84,9 +84,93 @@ const user = {id:uid(500),login:"小夜",role:"admin",csrfToken:"preview"};
 const online = "/discover/asmrone/works";
 const page = (items:unknown[]) => Response.json({items,nextCursor:null});
 const failure = {code:"UNAUTHORIZED",message:"账号或密码错误",requestId:"demo-401"};
+const hour = 3600_000;
+const json = (init?: RequestInit) => init?.body ? JSON.parse(String(init.body)) : {};
+
+/** Mutable account data shared by the users, settings and register scenes. */
+function accountState() {
+  const users: AdminUser[] = [
+    {id:user.id,login:user.login,role:"admin",disabled:false,createdAt:updatedAt-90*24*hour,activeSessions:3},
+    {id:uid(501),login:"阿澄",role:"admin",disabled:false,createdAt:updatedAt-30*24*hour,activeSessions:1},
+    {id:uid(502),login:"雨宫",role:"user",disabled:false,createdAt:updatedAt-7*24*hour,activeSessions:2},
+    {id:uid(503),login:"旧平板",role:"user",disabled:true,createdAt:updatedAt-60*24*hour,activeSessions:0},
+  ].map(u=>({...u,role:u.role as AdminUser["role"],updatedAt}));
+  const sessions: DeviceSession[] = [
+    {id:uid(510),deviceId:"preview",deviceName:"Murmur 桌面端",ip:"192.168.1.20",createdAt:updatedAt-5*24*hour,lastSeenAt:updatedAt,current:true},
+    {id:uid(511),deviceId:"phone",deviceName:"Murmur App",ip:"192.168.1.35",createdAt:updatedAt-2*24*hour,lastSeenAt:updatedAt-12*60_000,current:false},
+    {id:uid(512),deviceId:"ipad",deviceName:"Safari · iOS",ip:"10.0.0.8",createdAt:updatedAt-9*24*hour,lastSeenAt:updatedAt-3*hour,current:false},
+  ].map(s=>({...s,expiresAt:s.createdAt+30*24*hour}));
+  const invite = (n:number,prefix:string,extra:Partial<Invite>): Invite => ({id:uid(n),codePrefix:prefix,role:"user",note:null,maxUses:1,
+    usedCount:0,expiresAt:null,revokedAt:null,createdAt:updatedAt-n*hour,active:true,...extra});
+  const invites = [
+    invite(520,"MRM-7K3Q",{maxUses:5,usedCount:2,note:"给家人",expiresAt:updatedAt+6*24*hour}),
+    invite(521,"MRM-H4TD",{role:"admin",usedCount:1,active:false}),
+    invite(522,"MRM-P2XW",{revokedAt:updatedAt-hour,active:false,note:"已作废"}),
+  ];
+  const settings: AuthSettings = {registrationMode:"invite",singleUserMode:false,envSingleUser:false};
+  return {users,sessions,invites,settings};
+}
+
+function accounts(state: ReturnType<typeof accountState>, path: string, method: string, init?: RequestInit) {
+  const id = path.split("/")[3];
+  if (path==="/auth/register") return Response.json({user:{...user,login:json(init).login||"新用户",role:"user"},csrfToken:"preview"},{status:201});
+  if (path==="/auth/password") return new Response(null,{status:204});
+  if (path==="/admin/auth/settings") {
+    if (method==="PATCH") Object.assign(state.settings,json(init));
+    return Response.json(state.settings);
+  }
+  if (path==="/admin/users" && method==="POST") {
+    const body = json(init), item: AdminUser = {id:crypto.randomUUID(),login:body.login,role:body.role??"user",disabled:false,
+      createdAt:Date.now(),updatedAt:Date.now(),activeSessions:0};
+    state.users.push(item);
+    return Response.json(item,{status:201});
+  }
+  if (path==="/admin/users") return page(state.users);
+  if (path.startsWith("/admin/users/")) {
+    const item = state.users.find(u=>u.id===id);
+    if (!item) return Response.json({code:"NOT_FOUND",message:"用户不存在"},{status:404});
+    if (method==="DELETE") state.users.splice(state.users.indexOf(item),1);
+    const {password,...patch} = json(init);
+    Object.assign(item,patch,password || patch.disabled ? {activeSessions:0} : {});
+    return method==="DELETE" ? new Response(null,{status:204}) : Response.json(item);
+  }
+  if (path==="/admin/invites" && method==="POST") {
+    const body = json(init), code = "MRM-7K3Q-W9PX-H4TD";
+    const item: Invite = {id:crypto.randomUUID(),codePrefix:code.slice(0,8),role:body.role??"user",note:body.note??null,
+      maxUses:body.maxUses??1,usedCount:0,expiresAt:body.expiresInHours ? Date.now()+body.expiresInHours*hour : null,
+      revokedAt:null,createdAt:Date.now(),active:true};
+    state.invites.unshift(item);
+    return Response.json({...item,code},{status:201});
+  }
+  if (path==="/admin/invites") return page(state.invites);
+  if (path.startsWith("/admin/invites/")) {
+    const item = state.invites.find(i=>i.id===id)!;
+    if (item.revokedAt===null) Object.assign(item,{revokedAt:Date.now(),active:false});
+    else state.invites.splice(state.invites.indexOf(item),1);
+    return new Response(null,{status:204});
+  }
+  if (path==="/me/sessions/revoke-others") {
+    const revoked = state.sessions.filter(s=>!s.current).length;
+    state.sessions.splice(0,state.sessions.length,...state.sessions.filter(s=>s.current));
+    return Response.json({revoked});
+  }
+  if (path==="/me/sessions") return Response.json({items:state.sessions});
+  if (path.startsWith("/me/sessions/")) {
+    state.sessions.splice(state.sessions.findIndex(s=>s.id===id),1);
+    return new Response(null,{status:204});
+  }
+}
 
 export function createMock(options: Preview, fallback: typeof fetch): typeof fetch {
   const library = structuredClone(works);
+  const sources = ["asmrone","asmrone","openlist","webdav","local"].map((kind,i)=>({
+    ...named(["ASMR.one 官方在线源","ASMR.one 备用镜像","OpenList · 夸克 / 115 网盘","家庭 NAS WebDAV","本地无损库"][i],50+i),
+    kind,mirrorCount:4,enabled:i!==1,delivery:"proxy",lastSuccessAt:i===1 ? null : updatedAt,
+    rootLabel:["","","/ASMR","/NAS/Audio","/media/asmr"][i],workCount:[12,0,48,19,8][i],
+    config:{baseUrls:i===0 ? ["200","100","300","400"].map(n=>"https://api.asmr-"+n+".com") : undefined},
+  }));
+  let scanStart = 0;
+  const account = accountState();
   const progress = library.flatMap(w => w.resume ? [{...w.resume,positionMs:57000,completed:false,deviceId:"preview"}] : []);
   return async (input,init) => {
     const url = new URL(input instanceof Request ? input.url : String(input),"http://localhost");
@@ -95,13 +179,18 @@ export function createMock(options: Preview, fallback: typeof fetch): typeof fet
     const key = path.split("/").at(-1);
     const method = init?.method ?? (input instanceof Request ? input.method : "GET");
     const q = url.searchParams;
-    if (path==="/auth/status") return Response.json({needsSetup:false});
-    if (path==="/auth/me" && options.scene.startsWith("auth") || path==="/auth/login" && options.error)
+    if (path==="/auth/status") return Response.json({needsSetup:false,
+      registrationMode:options.scene==="register" ? "invite" : "closed",singleUserMode:false});
+    if (path==="/auth/me" && (options.scene.startsWith("auth") || options.scene==="register") || path==="/auth/login" && options.error)
       return Response.json(failure,{status:401});
     if (path==="/auth/me") return Response.json(user);
     if (path==="/auth/login") return Response.json({user,csrfToken:"preview"});
     if (path==="/auth/logout") return new Response(null,{status:204});
+    const handled = accounts(account,path,method,init);
+    if (handled) return handled;
+    if (path==="/work-sources") return page(sources.filter(s=>s.enabled).map(({id,name})=>({id,name})));
     if (path==="/works") return page(library.filter(w =>
+      (!q.has("sourceId") || q.get("sourceId")===w.sourceId) &&
       (!q.has("favorite") || w.favorite) && w.title.includes(q.get("q") || "") &&
       ["tags","circles","vas"].every(field => {
         const id = q.get(field.slice(0,-1)+"Id");
@@ -147,10 +236,31 @@ export function createMock(options: Preview, fallback: typeof fetch): typeof fet
       return Response.json(path===online ? {items,page:1,pageSize:20,total:items.length} : items.find(w=>w.code===key)??items[0]);
     }
     if (key==="cues" || key==="translate" || key==="subtitle") return Response.json({offsetMs:0,cues});
-    if (path==="/sources") return page(["openlist","webdav","local","asmrone"].map((kind,i)=>({
-      ...named(["OpenList · 云端收藏","WebDAV · 家庭 NAS","本地 · 耳语馆","ASMR.one"][i],50+i),
-      kind,enabled:true,delivery:"proxy",lastSuccessAt:updatedAt,
-    })));
+    if (path==="/discover/sources") return Response.json({
+      hasConfigured:sources.some(s=>s.kind==="asmrone"),
+      items:sources.filter(s=>s.kind==="asmrone" && s.enabled).map(s=>({
+        id:s.id,name:s.name,subtitleOnly:false,mirrorCount:s.config.baseUrls?.length ?? 4,
+      })),
+    });
+    if (path==="/sources" && method==="GET") return page(sources);
+    if (path==="/sources" && method==="POST") {
+      const item={id:crypto.randomUUID(),enabled:true,workCount:0,...JSON.parse(String(init?.body))};
+      sources.push(item);
+      return Response.json(item);
+    }
+    if (path.startsWith("/sources/")) {
+      const item=sources.find(s=>s.id===path.split("/")[2])!;
+      if (method==="PATCH") Object.assign(item,JSON.parse(String(init?.body)));
+      if (method==="DELETE") sources.splice(sources.indexOf(item),1);
+      if (key==="probe") return Response.json({range:true});
+      if (key==="scans") { scanStart=Date.now(); return Response.json({id:item.id}); }
+      return Response.json(item);
+    }
+    if (path.startsWith("/scans/")) {
+      if (key==="cancel") scanStart=0;
+      const seen=Math.min(30,Math.floor((Date.now()-scanStart)/175));
+      return Response.json({state:!scanStart?"cancelled":seen===30?"succeeded":"running",seen,added:0,errors:0});
+    }
     if (path==="/scrape-jobs") return page(["running","queued"].map((state,i)=>({
       id:uid(80+i),workId:library[i].id,state,attempts:i,nextRunAt:updatedAt,
     })));
@@ -169,13 +279,13 @@ export function createMock(options: Preview, fallback: typeof fetch): typeof fet
 
 export function activate(options: Preview, player: Player) {
   window.fetch = createMock(options,window.fetch.bind(window));
-  const scene = options.scene === "work" ? "work/"+works[0].id : options.scene;
+  const scene = options.scene === "work" ? "work/"+works[0].id : options.scene === "users" ? "admin?tab=users" : options.scene;
   history.replaceState(history.state,"","#"+scene);
   if (options.error || scene==="me" || options.player==="error") {
     recordError(formatError({status:401,data:failure},{source:"登录"}));
     recordError(formatError({code:"UPSTREAM_TIMEOUT",message:"WebDAV 连接超时"},{source:"存储源"}));
   }
-  if (options.player==="none" || scene.startsWith("auth")) return;
+  if (options.player==="none" || scene.startsWith("auth") || scene==="register") return;
   const queue = works.flatMap(work=>work.tracks.map(track=>({work,track})));
   if (options.player==="error") {
     player.queue = queue;

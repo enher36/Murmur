@@ -2,6 +2,7 @@ import { encoded, normalizeKey } from "./security/path-guard.js";
 import { openDatabase } from "./db/index.js";
 import { loadConfig } from "./config.js";
 import { SafeHttpClient } from "./security/ssrf.js";
+import { randomToken } from "./security/crypto.js";
 import { builtins } from "./storage/registry.js";
 export * from "./storage/asmrone.js";
 export * from "./scraping/asmrone-client.js";
@@ -13,11 +14,15 @@ export * from "./storage/local.js";
 export * from "./storage/openlist.js";
 export * from "./storage/onedrive.js";
 export * from "./storage/webdav.js";
-export async function bootstrap(config = loadConfig()) {
+export async function bootstrap(config = loadConfig(), initialize?: (db: Awaited<ReturnType<typeof openDatabase>>) => void) {
   const db = await openDatabase(config.database);
   try {
+    initialize?.(db);
     if (config.admin && db.accounts.needsSetup())
       await db.accounts.setup(config.admin.login, config.admin.password);
+    // Zero-friction start: the owner password is never shown; reset it from the admin UI.
+    if (config.singleUser && db.accounts.needsSetup())
+      await db.accounts.setup("owner", randomToken());
     const registry = builtins(config.roots, config.asmroneBaseUrls),
       http = new SafeHttpClient(config.allowPrivateHosts, config.allowedHttpsPorts, config.allowFakeIp);
     db.sources.onInvalidate = (id) => {

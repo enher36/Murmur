@@ -10,7 +10,7 @@ const name = z.string().min(1),
 export const Setup = z.object({ login: name, password: name });
 export type Setup = z.infer<typeof Setup>;
 export const MediaTicketInput = z.strictObject({
-  path: z.string().max(512).regex(/^\/api\/v1\/(?:tracks\/[\w-]{1,128}\/stream(?:\?delivery=proxy)?|works\/[\w-]{1,128}\/cover|discover\/asmrone\/(?:cover\/\d+|stream\?workId=\d+&hash=(?:[\w-]|%2F){1,128}))$/),
+  path: z.string().max(512).regex(/^\/api\/v1\/(?:tracks\/[\w-]{1,128}\/stream(?:\?delivery=proxy)?|works\/[\w-]{1,128}\/cover|discover\/asmrone\/(?:cover\/\d+(?:\?sourceId=[\w-]{1,128})?|stream\?workId=\d+&hash=(?:[\w-]|%2F){1,128}(?:&sourceId=[\w-]{1,128})?))$/),
 });
 export type MediaTicketInput = z.infer<typeof MediaTicketInput>;
 export const MediaTicket = z.strictObject({
@@ -18,14 +18,115 @@ export const MediaTicket = z.strictObject({
   expiresAt: z.int().positive(),
 });
 export type MediaTicket = z.infer<typeof MediaTicket>;
+const deviceName = z.string().trim().max(64).optional();
 export const Login = z.object({
   ...Setup.shape,
   deviceId: name,
+  deviceName,
   mode: z.enum(["cookie", "bearer"]).optional(),
 });
 export type Login = z.infer<typeof Login>;
-export const User = z.object({ id, login: name, role: z.enum(["admin", "user"]) });
+export const Role = z.enum(["admin", "user"]);
+export type Role = z.infer<typeof Role>;
+export const User = z.object({
+  id,
+  login: name,
+  role: Role,
+  singleUserMode: z.boolean().optional(),
+});
 export type User = z.infer<typeof User>;
+/** Accounts created after setup use stricter rules than the legacy setup/login inputs. */
+export const NewLogin = z.string().trim().min(1).max(64).regex(/^\S+$/);
+export const NewPassword = z.string().min(6).max(256);
+export const RegistrationMode = z.enum(["closed", "invite", "open"]);
+export type RegistrationMode = z.infer<typeof RegistrationMode>;
+export const AuthStatus = z.object({
+  needsSetup: z.boolean(),
+  registrationMode: RegistrationMode,
+  singleUserMode: z.boolean(),
+});
+export type AuthStatus = z.infer<typeof AuthStatus>;
+export const AuthSettings = z.object({
+  registrationMode: RegistrationMode,
+  singleUserMode: z.boolean(),
+  envSingleUser: z.boolean(),
+});
+export type AuthSettings = z.infer<typeof AuthSettings>;
+export const AuthSettingsPatch = z.strictObject({
+  registrationMode: RegistrationMode.optional(),
+  singleUserMode: z.boolean().optional(),
+});
+export type AuthSettingsPatch = z.infer<typeof AuthSettingsPatch>;
+export const AdminUser = z.object({
+  id,
+  login: name,
+  role: Role,
+  disabled: z.boolean(),
+  updatedAt: n,
+  createdAt: n.nullable(),
+  activeSessions: n,
+});
+export type AdminUser = z.infer<typeof AdminUser>;
+export const AdminUserInput = z.strictObject({
+  login: NewLogin,
+  password: NewPassword,
+  role: Role.default("user"),
+});
+export type AdminUserInput = z.input<typeof AdminUserInput>;
+export const AdminUserPatch = z.strictObject({
+  role: Role.optional(),
+  disabled: z.boolean().optional(),
+  password: NewPassword.optional(),
+});
+export type AdminUserPatch = z.infer<typeof AdminUserPatch>;
+export const PasswordChange = z.strictObject({ currentPassword: name, newPassword: NewPassword });
+export type PasswordChange = z.infer<typeof PasswordChange>;
+export const DeviceSession = z.object({
+  id,
+  deviceId: name,
+  deviceName: z.string().nullable(),
+  ip: z.string().nullable(),
+  createdAt: n.nullable(),
+  lastSeenAt: n.nullable(),
+  expiresAt: n,
+  current: z.boolean(),
+});
+export type DeviceSession = z.infer<typeof DeviceSession>;
+export const DeviceSessions = z.object({ items: DeviceSession.array() });
+export type DeviceSessions = z.infer<typeof DeviceSessions>;
+export const RevokeResult = z.object({ revoked: n });
+export type RevokeResult = z.infer<typeof RevokeResult>;
+export const Invite = z.object({
+  id,
+  codePrefix: name,
+  role: Role,
+  note: z.string().nullable(),
+  maxUses: z.int().positive(),
+  usedCount: n,
+  expiresAt: n.nullable(),
+  revokedAt: n.nullable(),
+  createdAt: n,
+  active: z.boolean(),
+});
+export type Invite = z.infer<typeof Invite>;
+export const InviteInput = z.strictObject({
+  role: Role.default("user"),
+  maxUses: z.int().min(1).max(1000).default(1),
+  expiresInHours: z.int().min(1).max(24 * 365).optional(),
+  note: z.string().trim().max(100).optional(),
+});
+export type InviteInput = z.input<typeof InviteInput>;
+export const InviteCreated = Invite.extend({ code: name });
+export type InviteCreated = z.infer<typeof InviteCreated>;
+export const Register = z.object({
+  login: NewLogin,
+  password: NewPassword,
+  inviteCode: z.string().trim().max(64).optional(),
+  deviceId: name,
+  deviceName,
+  mode: z.enum(["cookie", "bearer"]).optional(),
+});
+export type Register = z.infer<typeof Register>;
 export const Auth = z.object({
   user: User,
   expiresAt: n,
@@ -67,6 +168,9 @@ export const Source = z.object({
   name,
   kind: providerKind,
   enabled: z.boolean(),
+  mirrorCount: n.optional(),
+  rootLabel: z.string().optional(),
+  workCount: n.default(0).meta({ readOnly: true }),
   config: SourceConfig.optional(),
   delivery: SourceInput.shape.delivery,
   lastSuccessAt: n.nullable(),
@@ -231,6 +335,11 @@ export const Probe = z.object({
 export type Probe = z.infer<typeof Probe>;
 export const page = <T extends z.ZodType>(item: T) =>
   z.object({ items: item.array(), nextCursor: name.nullable() });
+export const DiscoverSources = z.object({
+  hasConfigured: z.boolean(),
+  items: z.array(z.object({ id, name, subtitleOnly: z.boolean(), mirrorCount: n })),
+});
+export type DiscoverSources = z.infer<typeof DiscoverSources>;
 export const DiscoverQuery = z.strictObject({
   q: z.string().trim().max(512).optional(),
   page: z.coerce.number().int().positive().optional(),
@@ -339,6 +448,7 @@ export const TranslateInput = z.strictObject({
   cacheOnly: z.boolean().optional(),
 });
 export const DiscoverTranslateInput = TranslateInput.extend({
+  sourceId: z.string().optional(),
   workId: z.union([DiscoverMedia.shape.workId, n]),
   hash: DiscoverMedia.shape.hash,
 });
@@ -395,6 +505,7 @@ export const TranscribeInput = z.strictObject({
 });
 export const WorkTranscribeInput = TranscribeInput.extend({ force: z.boolean().optional() });
 export const DiscoverTranscribeInput = TranscribeInput.extend({
+  sourceId: z.string().optional(),
   workId: DiscoverTranslateInput.shape.workId, hash: DiscoverMedia.shape.hash,
 });
 export const AsrJob = z.object({
@@ -433,6 +544,7 @@ const models = {
   AsrTest,
   TranscribeInput,
   WorkTranscribeInput,
+  DiscoverSources,
   DiscoverTranscribeInput,
   AsrJob,
   AsrJobsQuery,
@@ -460,6 +572,21 @@ const models = {
   Login,
   User,
   Auth,
+  Role,
+  RegistrationMode,
+  AuthSettings,
+  AuthSettingsPatch,
+  AdminUser,
+  AdminUserInput,
+  AdminUserPatch,
+  PasswordChange,
+  DeviceSession,
+  DeviceSessions,
+  RevokeResult,
+  Invite,
+  InviteInput,
+  InviteCreated,
+  Register,
   SourceInput,
   Source,
   Scan,
@@ -543,6 +670,8 @@ export function buildOpenApiDocument() {
     if (path.startsWith("/me/playlists/{") && method !== "get")
       params.push({ name: "If-Match", in: "header", required: true, schema: { type: "string" } });
     if (path.startsWith("/discover/")) {
+      if (method !== "post" && path.startsWith("/discover/asmrone/"))
+        params.push({ name: "sourceId", in: "query", schema: { type: "string" } });
       const query = path.endsWith("/works")
         ? DiscoverQuery
         : /\/(stream|subtitle)$/.test(path)
@@ -587,7 +716,7 @@ export function buildOpenApiDocument() {
       parameters: params,
       ...(media ? { security: [{ bearer: [] }, { cookie: [] }, { ticket: [] }] } : {}),
       ...(input ? { requestBody: { required: true, content: json(ref(input)) } } : {}),
-      ...(["/auth/setup", "/auth/login", "/health", "/openapi.json", "/auth/status"].includes(path)
+      ...(["/auth/setup", "/auth/login", "/auth/register", "/health", "/openapi.json", "/auth/status"].includes(path)
         ? { security: [] }
         : {}),
       responses: {
@@ -606,6 +735,7 @@ export function buildOpenApiDocument() {
       },
     };
   }
+  route("get", "/discover/sources", "DiscoverSources");
   const discover = "/discover/asmrone";
   route("get", discover + "/works", "DiscoverPage");
   route("get", discover + "/works/{code}", "DiscoverDetail");
@@ -647,6 +777,20 @@ export function buildOpenApiDocument() {
   route("post", "/media/ticket", "MediaTicket", "MediaTicketInput");
   route("post", "/auth/logout", "");
   route("get", "/auth/me", "User");
+  route("post", "/auth/register", "Auth", "Register", 201);
+  route("post", "/auth/password", "", "PasswordChange");
+  route("get", "/me/sessions", "DeviceSessions");
+  route("delete", "/me/sessions/{id}", "");
+  route("post", "/me/sessions/revoke-others", "RevokeResult");
+  route("get", "/admin/users", "*AdminUser");
+  route("post", "/admin/users", "AdminUser", "AdminUserInput", 201);
+  route("patch", "/admin/users/{id}", "AdminUser", "AdminUserPatch");
+  route("delete", "/admin/users/{id}", "");
+  route("get", "/admin/auth/settings", "AuthSettings");
+  route("patch", "/admin/auth/settings", "AuthSettings", "AuthSettingsPatch");
+  route("get", "/admin/invites", "*Invite");
+  route("post", "/admin/invites", "InviteCreated", "InviteInput", 201);
+  route("delete", "/admin/invites/{id}", "");
   route("get", "/work-sources", "*Tag");
   route("get", "/sources", "*Source");
   route("post", "/sources", "Source", "SourceInput", 201);
@@ -706,8 +850,8 @@ export function buildOpenApiDocument() {
           ...models,
           Health: z.object({ ok: z.boolean() }),
           Document: obj,
-          AuthStatus: z.object({ needsSetup: z.boolean() }),
-          SourcePatch: SourceInput.partial(),
+          AuthStatus,
+          SourcePatch: SourceInput.partial().extend({ enabled: z.boolean().optional() }),
           ProgressList: z.object({
             items: PlaybackProgress.array(),
             resume: WorkResume.nullable(),

@@ -2,13 +2,15 @@ import { expect, it, vi } from "vitest";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import type { DiscoverNode, DiscoverWork } from "@murmur/shared";
 import { directory, searchLink } from "../src/discovery";
+import { Sources } from "../src/Sources";
 import { Discover } from "../src/Discover";
 import { onlineConfig, SourceForm } from "../src/Admin";
 import { Transcript } from "../src/player/Panel";
 
+const sources = vi.hoisted(()=>vi.fn(()=>({value:{items:[],hasConfigured:false}})));
 const load = vi.hoisted(() => vi.fn());
 vi.mock("../src/ui", async original => ({
-  ...await original<typeof import("../src/ui")>(), useData: load,
+  ...await original<typeof import("../src/ui")>(), useData: (path:string) => path==="/discover/sources" ? sources() : load(path),
 }));
 vi.mock("../src/player/engine", () => ({ player: { audio: { currentTime: 1 } } }));
 
@@ -69,4 +71,21 @@ it("prefills online source fields and validates codes, limits and mirrors", () =
   f.set("maxWorks", "1");
   f.set("baseUrls", "http://mirror.example");
   expect(() => onlineConfig(f)).toThrow();
+});
+
+it("renders source filters and switches actions with enabled state",()=>{
+  for (const enabled of [true,false]) {
+    load.mockReturnValue({value:[{id:"test",kind:"asmrone",name:"测试源",enabled,workCount:12,delivery:"proxy"}]});
+    const html=render(<Sources/>);
+    for (const label of ["在线浏览","扫描入库","测试连接","12 部作品","按类型筛选","WebDAV","OneDrive"])
+      expect(html).toContain(label);
+    expect(html).toContain(enabled ? ">停用<" : ">启用<");
+    expect(html.includes("#discover?sourceId=test")).toBe(enabled);
+  }
+});
+it("guides admins when all online sources are disabled",()=>{
+  sources.mockReturnValueOnce({value:{items:[],hasConfigured:true}});
+  const html=render(<Discover query="" admin/>);
+  expect(html).toContain("当前未启用 ASMR.one 源");
+  expect(html).toContain("前往源管理开启");
 });

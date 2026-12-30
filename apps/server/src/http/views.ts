@@ -20,7 +20,7 @@ export function camel(row: Row) {
       : v;
   return out;
 }
-export function source(r: Row) {
+export function source(r: Row, defaults: string[]) {
   const {
     autoScrape = false,
     online = true,
@@ -34,8 +34,13 @@ export function source(r: Row) {
     workDepth,
     directHosts,
   } = JSON.parse(String(r.config_json));
+  const root = String(r.root ?? "");
+  // Keep absolute filesystem paths and server addresses out of the DTO.
+  const rootLabel = r.kind === "local" ? "…/" + (root.split(/[\\/]/).filter(Boolean).pop() ?? "")
+    : /^https?:/i.test(root) ? new URL(root).pathname : root;
   return api.Source.parse({
-    ...camel(r),
+    ...camel(r), rootLabel,
+    mirrorCount: r.kind === "asmrone" ? (baseUrls ?? defaults).length : undefined,
     config: {
       titleSearch,
       autoSubtitles,

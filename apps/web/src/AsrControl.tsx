@@ -119,7 +119,7 @@ export function enqueueSong(song:Song, options:TranscribeInput) {
   if (!song.ephemeral) return api<AsrJob>("/tracks/"+song.track.id+"/transcribe","POST",options);
   const params = new URLSearchParams(song.streamPath.split("?")[1]);
   return api<AsrJob>("/discover/asmrone/transcribe","POST",{
-    ...options,workId:params.get("workId"),hash:params.get("hash"),
+    ...options, sourceId: params.get("sourceId") ?? undefined, workId:params.get("workId"),hash:params.get("hash"),
   });
 }
 

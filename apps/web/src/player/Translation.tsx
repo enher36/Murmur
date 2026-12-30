@@ -15,7 +15,7 @@ export function requestTranslation(id: string, online: boolean, options: Transla
   return api<TranslationResult>(
     online ? "/discover/asmrone/subtitle/translate" : "/subtitles/" + encodeURIComponent(id) + "/translate",
     "POST",
-    online ? { ...options, workId: params.get("workId"), hash: params.get("hash") } : options,
+    online ? { ...options, sourceId: params.get("sourceId") ?? undefined, workId: params.get("workId"), hash: params.get("hash") } : options,
     undefined, signal,
   );
 }
