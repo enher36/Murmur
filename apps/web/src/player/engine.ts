@@ -115,22 +115,22 @@ export class Player extends EventTarget {
     this.move("idle");
     if ("mediaSession" in navigator) navigator.mediaSession.metadata = null;
   }
-  start(queue: Song[], index = 0, resume = false, saveOld = true) {
+  start(queue: Song[], index = 0, resume = false, saveOld = true, autoplay = true) {
     if (!queue[index]) return notify("没有可用音轨");
-    this.fx.unlock();
+    if (autoplay) this.fx.unlock();
     if (saveOld) this.save();
     this.clear();
     this.queue = queue;
     this.index = index;
     this.move("loading");
     const id = this.serial;
-    this.load(queue[index], id, resume).catch((err) => {
+    this.load(queue[index], id, resume, autoplay).catch((err) => {
       if (id === this.serial) {
         this.playbackError(err);
       }
     });
   }
-  private async load(song: Song, id: number, resume: boolean) {
+  private async load(song: Song, id: number, resume: boolean, autoplay: boolean) {
     const { track, work } = song;
     await this.writes;
     if (id !== this.serial) return;
@@ -239,7 +239,8 @@ export class Player extends EventTarget {
     a.src = src;
     a.preservesPitch = true;
     a.playbackRate = this.rate;
-    this.play();
+    if (autoplay) this.play();
+    else a.load();
     if ("mediaSession" in navigator && typeof MediaMetadata !== "undefined") {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: track.title,

@@ -1,3 +1,4 @@
+import { preview } from "./preview/options";
 import { formatError, recordError } from "./errors";
 import { desktopMedia, isDesktop } from "./desktop";
 import { isMobile } from "./mobile";
@@ -5,8 +6,8 @@ import type { MediaTicket, ApiError, PlaybackProgress, WorkResume } from "@murmu
 
 export type HistoryData = { items: PlaybackProgress[]; resume: WorkResume | null };
 export type Page<T> = { items: T[]; nextCursor: string | null };
-export const base = typeof window === "undefined" ? "" : localStorage.getItem("server") || "";
-export const bearer = isDesktop() || isMobile() || (typeof window !== "undefined" && localStorage.getItem("mode") === "bearer");
+export const base = preview || typeof window === "undefined" ? "" : localStorage.getItem("server") || "";
+export const bearer = !preview && (isDesktop() || isMobile() || (typeof window !== "undefined" && localStorage.getItem("mode") === "bearer"));
 export const session = { csrfToken: "", token: "" };
 export class Failure extends Error {
   constructor(
@@ -85,6 +86,7 @@ export async function all<T>(path: string) {
   return list;
 }
 export async function media(path: string, signal: AbortSignal) {
+  if (preview) return (await import("./preview/mock")).previewMedia(path);
   if (!session.token) return new URL(url(path), location.href).href;
   // Never fall back to buffering a desktop track after an IPC error.
   const ticket = await desktopMedia("/api/v1" + path, signal);

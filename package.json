@@ -6,6 +6,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "preview:ui": "python scripts/preview-ui.py",
     "typecheck": "tsc --noEmit && pnpm --filter @murmur/web typecheck",
     "build": "tsc -p packages/shared && tsc -p apps/server && pnpm --filter @murmur/web build",
     "dev": "tsx watch --conditions=development apps/server/src/main.ts",

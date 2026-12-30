@@ -1,3 +1,4 @@
+import { preview } from "../preview/options";
 import { useShell, usePullDown } from "../mobile";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AsrControl, latest, generatedSource } from "../AsrControl";
@@ -333,7 +334,7 @@ function PlaybackError() {
 }
 
 export function MobilePlayer({song,open,expand,status}:{song:Song;open:boolean;expand:(v:boolean)=>void;status:string}) {
-  const [lyrics,toggle] = useState(false);
+  const [lyrics,toggle] = useState(preview?.player === "lyrics");
   const [drawer,show] = useState<Drawer>();
   const close = ()=>{show(undefined);expand(false)};
   const pull = usePullDown(close);
@@ -367,7 +368,7 @@ export function MobilePlayer({song,open,expand,status}:{song:Song;open:boolean;e
 export function Panel() {
   const shell = useShell();
   useSyncExternalStore(p.subscribe, p.snapshot);
-  const [open, expand] = useState(false),
+  const [open, expand] = useState(!!preview && ["cover","lyrics","error"].includes(preview.player)),
     [tab, select] = useState("同步字幕");
   useEffect(() => {
     if (!open || !p.song) return;

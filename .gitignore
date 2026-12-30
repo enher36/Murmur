@@ -12,3 +12,5 @@ apps/mobile/ios/
 *.tsbuildinfo
 *.sqlite*
 *.bak
+
+preview-captures/

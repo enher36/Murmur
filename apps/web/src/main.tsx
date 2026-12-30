@@ -1,3 +1,4 @@
+import { preview } from "./preview/options";
 import { AuthPage } from "./AuthPage";
 import { Me, MobileNav } from "./Shell";
 import { useShell, syncStatusBar, isMobile } from "./mobile";
@@ -26,6 +27,7 @@ function Connection() {
         className="stack mt-4"
         onSubmit={(e) => {
           e.preventDefault();
+          if (preview) return;
           const data = new FormData(e.currentTarget),
             value = String(data.get("url")).trim();
           if (value) {
@@ -79,9 +81,9 @@ const logo = (
   </div>
 );
 const root = document.documentElement;
-root.dataset.theme = localStorage.getItem("theme") === "light" ? "light" : "dark";
+root.dataset.theme = preview?.theme ?? (localStorage.getItem("theme") === "light" ? "light" : "dark");
 
-if (isMobile()) root.dataset.mobile = "true";
+if (preview?.mobile || isMobile()) root.dataset.mobile = "true";
 history.replaceState({...history.state, murmurEntry:true}, "");
 
 function App() {
@@ -89,6 +91,18 @@ function App() {
   useLayoutEffect(()=>{root.toggleAttribute("data-shell", shell)},[shell]);
   const [theme, changeTheme] = useState(root.dataset.theme!);
   useEffect(()=>syncStatusBar(theme),[theme]);
+  useEffect(() => {
+    if (!preview) return;
+    function receive(e: MessageEvent) {
+      if (e.origin !== location.origin || e.source !== parent || e.data?.type !== "preview-theme") return;
+      if (e.data.theme === "dark" || e.data.theme === "light") {
+        root.dataset.theme = e.data.theme;
+        changeTheme(e.data.theme);
+      }
+    }
+    window.addEventListener("message", receive);
+    return () => window.removeEventListener("message", receive);
+  }, []);
   const appearance = <SegmentedTabs label="外观" items={["深色", "浅色"]}
     value={theme === "dark" ? "深色" : "浅色"} onChange={(item, button) => {
       const next = item === "深色" ? "dark" : "light";
@@ -96,7 +110,7 @@ function App() {
       switchTheme(button, () => {
         root.dataset.theme = next;
         flushSync(() => changeTheme(next));
-        localStorage.setItem("theme", next);
+        if (!preview) localStorage.setItem("theme", next);
       });
     }} />;
   const [user, login] = useState<User>(),
@@ -213,11 +227,20 @@ function App() {
     </>
   );
 }
+function mount() {
 createRoot(document.getElementById("root")!).render(
   <>
     <Toast />
     <ErrorBoundary><App /></ErrorBoundary>
   </>,
 );
-if (!isDesktop() && !isMobile() && import.meta.env.PROD && "serviceWorker" in navigator)
+}
+const initialPreview = preview;
+if (initialPreview) {
+  void import("./preview/mock").then(({ activate }) => {
+    activate(initialPreview, player);
+    mount();
+  });
+} else mount();
+if (!preview && !isDesktop() && !isMobile() && import.meta.env.PROD && "serviceWorker" in navigator)
   void navigator.serviceWorker.register("/sw.js").catch(report);

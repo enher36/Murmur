@@ -1,12 +1,15 @@
+import { preview } from "./preview/options";
 import { useState } from "react";
 import type { Auth, User } from "@murmur/shared";
 import { configureDesktop } from "./desktop";
 import { api, base, bearer, session, notify, report } from "./api";
-import type { ErrorEntry } from "./errors";
+import { getErrors, type ErrorEntry } from "./errors";
 import { ErrorBox } from "./ui";
 
 export function AuthPage({ setup, login }: { setup: boolean; login: (u: User) => void }) {
-  const [error, fail] = useState<ErrorEntry>();
+  const [error, fail] = useState<ErrorEntry | undefined>(() =>
+    preview?.error ? getErrors().find((e) => e.source === "登录") : undefined,
+  );
   const [first, set] = useState(setup),
     [busy, wait] = useState(false);
   async function submit(form: HTMLFormElement) {
@@ -21,11 +24,11 @@ export function AuthPage({ setup, login }: { setup: boolean; login: (u: User) =>
         notify("管理员已创建，请登录", "success");
       } else {
         const deviceId =
-          localStorage.getItem("deviceId") ||
+          (preview ? "preview" : localStorage.getItem("deviceId")) ||
           Array.from(crypto.getRandomValues(new Uint8Array(16)), (v) =>
             v.toString(16).padStart(2, "0"),
           ).join("");
-        localStorage.setItem("deviceId", deviceId);
+        if (!preview) localStorage.setItem("deviceId", deviceId);
         const auth = await api<Auth>("/auth/login", "POST", {
           ...data,
           deviceId,

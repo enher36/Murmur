@@ -1,3 +1,4 @@
+import { preview } from "./preview/options";
 import { useRef, useSyncExternalStore, type Touch, type TouchEvent } from "react";
 type NativeWindow = Window & { Capacitor?: { isNativePlatform?: () => boolean } };
 
@@ -10,7 +11,7 @@ function subscribe(change: () => void) {
   return () => narrow?.removeEventListener?.("change", change);
 }
 export function shellActive() {
-  return isMobile() || !!narrow?.matches;
+  return preview?.mobile ?? (isMobile() || !!narrow?.matches);
 }
 export function useShell() {
   return useSyncExternalStore(subscribe, shellActive, shellActive);

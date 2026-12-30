@@ -1,3 +1,4 @@
+import { preview } from "../preview/options";
 import { useEffect, useRef, useState } from "react";
 import type { TranslateInput, TranslationResult, TranslationStatus } from "@murmur/shared";
 import { api, report } from "../api";
@@ -29,7 +30,7 @@ export function useTranslation(id: string, online: boolean, revision?: string) {
   const [language, chooseLanguage] = useState<string>();
   const [provider, chooseProvider] = useState<string>();
   const [mode, setMode] = useState(() => {
-    const saved = typeof window !== "undefined" && localStorage.getItem(preference);
+    const saved = !preview && typeof window !== "undefined" && localStorage.getItem(preference);
     return saved && modes.includes(saved) ? saved : modes[0];
   });
   const targetLang = language ?? status?.defaultTargetLang;
@@ -77,7 +78,7 @@ export function useTranslation(id: string, online: boolean, revision?: string) {
       </button>
       {cues && <SegmentedTabs label="字幕显示模式" items={modes} value={mode} onChange={next => {
         setMode(next);
-        localStorage.setItem(preference, next);
+        if (!preview) localStorage.setItem(preference, next);
       }} />}
     </div>;
   return { toolbar, mode, cues, restore(target: string | null, provider: string | null) {
