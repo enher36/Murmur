@@ -1,6 +1,7 @@
 import { preview } from "./preview/options";
 import { useState } from "react";
 import type { Auth, RegistrationMode, User } from "@murmur/shared";
+import { startup } from "./servers";
 import { configureDesktop } from "./desktop";
 import { api, base, bearer, session, notify, report } from "./api";
 import { deviceId, deviceName, rememberByDefault, rememberToken } from "./auth";
@@ -9,7 +10,7 @@ import { ErrorBox, SegmentedTabs } from "./ui";
 
 /** Stores the new session for this page load and, if asked, across restarts. */
 export async function finishAuth(auth: Auth, remember: boolean) {
-  if (auth.token) await configureDesktop(base || location.origin, auth.token);
+  if (auth.token) await configureDesktop(base || location.origin, auth.token, startup);
   rememberToken(auth.token, remember);
   session.csrfToken = auth.csrfToken ?? "";
   session.token = auth.token ?? "";

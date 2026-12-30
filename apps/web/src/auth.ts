@@ -2,10 +2,11 @@ import { preview } from "./preview/options";
 import type { AuthStatus, User } from "@murmur/shared";
 import { api, base, bearer, session, Failure } from "./api";
 import { clearDesktop, configureDesktop, isDesktop } from "./desktop";
+import { canRemember, startup, tokenKey } from "./servers";
 import { isMobile } from "./mobile";
 
 /** Bearer token kept across restarts when the user ticks "remember me". */
-export const TOKEN_KEY = "murmur.session";
+export const TOKEN_KEY = tokenKey(startup);
 const storage = () => (preview || typeof localStorage === "undefined" ? undefined : localStorage);
 
 export function savedToken() {
@@ -14,7 +15,7 @@ export function savedToken() {
 export function rememberToken(token: string | undefined, remember: boolean) {
   const s = storage();
   if (!s) return;
-  if (token && remember) s.setItem(TOKEN_KEY, token);
+  if (token && remember && canRemember()) s.setItem(TOKEN_KEY, token);
   else s.removeItem(TOKEN_KEY);
 }
 export function forgetToken() {
@@ -57,7 +58,7 @@ export async function restoreSession(): Promise<{ status: AuthStatus; user?: Cur
   }
   if (saved) {
     session.token = saved;
-    if (isDesktop()) await configureDesktop(base || location.origin, saved);
+    if (isDesktop()) await configureDesktop(base || location.origin, saved, startup);
   }
   const status = await api<AuthStatus>("/auth/status");
   if (status.needsSetup || !(!bearer || saved || status.singleUserMode)) {

@@ -67,7 +67,7 @@ export async function onlineSubtitle(
   const format = subtitleFormat(node);
   if (!format) throw Error("NOT_FOUND");
   const body = await bounded(
-    check(await client.openMediaStream(node.mediaStreamUrl, { signal })),
+    check(await client.openMediaStream(node.mediaStreamUrl, { scope: "asmrone", signal })),
     2 * 1024 * 1024,
   );
   return { lang: null, offsetMs: 0, cues: parseSubtitle(body.toString(), format) };
@@ -173,7 +173,7 @@ export async function discover(
     if (validator) headers["if-range"] = String(validator);
   }
   const up = check(
-    await client.openMediaStream(node.mediaStreamUrl, { method: req.method, headers, signal }),
+    await client.openMediaStream(node.mediaStreamUrl, { scope: "asmrone", method: req.method, headers, signal }),
     [200, 206, 416],
   );
   if (up.statusCode === 206) {

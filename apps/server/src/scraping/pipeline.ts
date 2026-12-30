@@ -165,6 +165,7 @@ export class ScraperPipeline {
                   : plugin
                     ? new URL(plugin.baseUrl).origin
                     : "",
+                plugin instanceof AsmrOneScraper?"asmrone":"dlsite",
               );
             },
           ]);

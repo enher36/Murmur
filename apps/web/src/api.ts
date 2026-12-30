@@ -1,13 +1,13 @@
 import { preview } from "./preview/options";
 import { formatError, recordError } from "./errors";
-import { desktopMedia, isDesktop } from "./desktop";
-import { isMobile } from "./mobile";
+import { clearDesktop, desktopMedia } from "./desktop";
+import { startup, tokenKey } from "./servers";
 import type { MediaTicket, ApiError, PlaybackProgress, WorkResume } from "@murmur/shared";
 
 export type HistoryData = { items: PlaybackProgress[]; resume: WorkResume | null };
 export type Page<T> = { items: T[]; nextCursor: string | null };
-export const base = preview || typeof window === "undefined" ? "" : localStorage.getItem("server") || "";
-export const bearer = !preview && (isDesktop() || isMobile() || (typeof window !== "undefined" && localStorage.getItem("mode") === "bearer"));
+export const base = startup.url;
+export const bearer = !preview && startup.mode === "bearer";
 export const session = { csrfToken: "", token: "" };
 export class Failure extends Error {
   constructor(
@@ -34,7 +34,14 @@ export function headers(method: string, revision?: number) {
 export const url = (path: string) => base + "/api/v1" + path;
 async function request(path: string, options: RequestInit) {
   try {
-    return await fetch(url(path), options);
+    const res = await fetch(url(path), options);
+    if (!preview && res.status === 401 && bearer) {
+      if (typeof localStorage !== "undefined") localStorage.removeItem?.(tokenKey(startup));
+      session.token = "";
+      void clearDesktop().catch(() => {});
+      if (!path.startsWith("/auth/")) window.dispatchEvent(new Event("expired"));
+    }
+    return res;
   } catch (error) {
     if (options.signal?.aborted) throw error;
     throw Object.assign(error instanceof Error ? error : new Error(String(error)), { path, url: url(path) });
@@ -67,7 +74,7 @@ export async function api<T = void>(
   });
   if (!res.ok) {
     const error = await failure(res, path);
-    if (res.status === 401 && !path.startsWith("/auth/"))
+    if (!bearer && res.status === 401 && !path.startsWith("/auth/"))
       window.dispatchEvent(new Event("expired"));
     throw error;
   }

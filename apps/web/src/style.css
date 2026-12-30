@@ -422,3 +422,41 @@ html[data-shell] {
   .admin-panel { padding:12px 10px }
   .profile mark+mark { margin-left:6px }
 }
+/* Network settings share the account list layout. */
+main>.segments[aria-label="管理"] { max-width:680px }
+.network>.row { padding:0 8px 8px }
+.network>small { display:block; padding:4px 10px 8px }
+.network .vm-select { flex:0 1 240px; max-width:100% }
+.network .entity-tags { row-gap:4px }
+.network .entity-actions { justify-content:flex-start }
+.network mark { white-space:nowrap }
+.proxy-address { display:grid; grid-template-columns:minmax(0,1fr) 96px; gap:12px }
+.auth .network { padding:0; margin-bottom:0 }
+.auth .network>.row { padding:0 }
+.auth .network .setting-row { padding-inline:0 }
+.auth .network h2 { font-size:17px; margin-inline:0 }
+@media(max-width:760px){
+ main>.segments[aria-label="管理"] { display:grid; grid-template-columns:repeat(3,1fr); padding:4px }
+ main>.segments[aria-label="管理"] i { display:none }
+ main>.segments[aria-label="管理"] [aria-pressed=true] { background:var(--bg-elevated); box-shadow:var(--shadow-card) }
+ main>.segments[aria-label="管理"] button,.network button,.network-form button { min-height:44px }
+ .network .vm-select { flex:1 1 100% }
+ .network-form input { font-size:16px }
+ .network .entity-actions { flex:1 1 100% }
+ .network>.row { padding-inline:2px }
+ .network h2 { font-size:18px; margin-inline:2px }
+}
+
+.network input[role=switch],.network-form input[role=switch] {
+ appearance:none; cursor:pointer; width:44px; height:26px; border-radius:var(--radius-pill);
+ background:var(--border-strong); vertical-align:middle; flex:none; padding:3px
+}
+:is(.network,.network-form) input[role=switch]::before {
+ content:""; display:block; width:20px; height:20px; background:var(--text-on-accent);
+ border-radius:50%; box-shadow:var(--shadow-card)
+}
+:is(.network,.network-form) input[role=switch]:checked { background:var(--accent) }
+:is(.network,.network-form) input[role=switch]:checked::before { transform:translateX(18px) }
+@media(prefers-reduced-motion:no-preference){
+ :is(.network,.network-form) input[role=switch]::before { transition:transform 180ms ease-out }
+}

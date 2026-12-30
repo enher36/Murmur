@@ -1,3 +1,4 @@
+import { Proxies } from "./proxies.js";
 import { Asr } from "./asr.js";
 import { Translations } from "./translations.js";
 import { connect } from "./base.js";
@@ -8,6 +9,7 @@ import { Metadata } from "./metadata.js";
 export async function openDatabase(file = ":memory:") {
   const db = await connect(file);
   return {
+    proxies: new Proxies(db),
     asr: new Asr(db),
     translations: new Translations(db),
     accounts: new Accounts(db),

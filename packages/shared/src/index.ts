@@ -535,7 +535,38 @@ export type AsrJobsQuery = z.infer<typeof AsrJobsQuery>;
 export type AsrJobs = z.infer<typeof AsrJobs>;
 export type WorkTranscribeResult = z.infer<typeof WorkTranscribeResult>;
 
+export const ProxyScope = z.enum(["asmrone","dlsite","translation","asr","cloud"]);
+const rule = z.string().min(1).max(128);
+export const ProxyRouting = z.strictObject({
+ asmrone:rule,dlsite:rule,translation:rule,asr:rule,cloud:rule,bypassLocal:z.boolean()
+});
+export const ProxyRoutingPatch = ProxyRouting.partial();
+const proxyFields = z.strictObject({
+ name:z.string().trim().min(1).max(100),protocol:z.enum(["http","https","socks5"]),
+ host:z.string().trim().min(1).max(253).regex(/^[a-zA-Z0-9.:[\]_-]+$/),
+ port:z.int().min(1).max(65535),username:z.string().max(255).nullable().optional(),
+ enabled:z.boolean(),isDefault:z.boolean()
+});
+export const ProxyServerInput = proxyFields.extend({
+ password:z.string().min(1).max(1024).optional(), enabled:z.boolean().optional(),isDefault:z.boolean().optional()
+});
+export const ProxyServerPatch = ProxyServerInput.partial().extend({clearPassword:z.boolean().optional()});
+export const ProxyServer = proxyFields.extend({id:z.string(),updatedAt:z.int(),hasAuth:z.boolean()});
+export const ProxyServers = z.object({items:z.array(ProxyServer),routing:ProxyRouting,envProxy:z.boolean()});
+export const ProxyTestInput = z.strictObject({targetUrl:z.url().optional()});
+export const ProxyTest = z.object({ok:z.boolean(),latencyMs:z.int(),status:z.int().optional(),errorCode:z.string().optional()});
+export type ProxyScope = z.infer<typeof ProxyScope>;
+export type ProxyRouting = z.infer<typeof ProxyRouting>;
+export type ProxyRoutingPatch = z.infer<typeof ProxyRoutingPatch>;
+export type ProxyServerInput = z.infer<typeof ProxyServerInput>;
+export type ProxyServerPatch = z.infer<typeof ProxyServerPatch>;
+export type ProxyServer = z.infer<typeof ProxyServer>;
+export type ProxyServers = z.infer<typeof ProxyServers>;
+export type ProxyTestInput = z.infer<typeof ProxyTestInput>;
+export type ProxyTest = z.infer<typeof ProxyTest>;
+
 const models = {
+  ProxyRouting,ProxyRoutingPatch,ProxyServerInput,ProxyServerPatch,ProxyServer,ProxyServers,ProxyTestInput,ProxyTest,
   AsrProviderInput,
   AsrProviderPatch,
   AsrProvider,
@@ -740,6 +771,13 @@ export function buildOpenApiDocument() {
   route("get", discover + "/works", "DiscoverPage");
   route("get", discover + "/works/{code}", "DiscoverDetail");
   route("get", discover + "/subtitle", "Cues");
+  const proxies = "/admin/proxies";
+  route("get", proxies, "ProxyServers");
+  route("post", proxies, "ProxyServer", "ProxyServerInput", 201);
+  route("patch", proxies+"/routing", "ProxyRouting", "ProxyRoutingPatch");
+  route("patch", proxies+"/{id}", "ProxyServer", "ProxyServerPatch");
+  route("delete", proxies+"/{id}", "");
+  route("post", proxies+"/{id}/test", "ProxyTest", "ProxyTestInput");
   const asr = "/admin/asr/providers";
   route("get", asr, "AsrProviders");
   route("post", asr, "AsrProvider", "AsrProviderInput", 201);

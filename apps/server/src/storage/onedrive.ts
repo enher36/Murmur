@@ -112,7 +112,7 @@ export class OneDriveCloudAdapter implements CloudDriveAdapter {
   }
   private async exchange(fields: Record<string, string>) {
     const epoch = this.epoch;
-    const res = await this.http.request(this.auth + "token", {
+    const res = await this.http.request(this.auth + "token", { scope: "cloud",
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ client_id: this.c.clientId, ...fields }).toString(),
@@ -167,7 +167,7 @@ export class OneDriveCloudAdapter implements CloudDriveAdapter {
     for (let i = 0; ; i++) {
       const token = this.tokens?.accessToken;
       if (!token) throw Error("REAUTH_REQUIRED");
-      const r = await this.http.request(url, {
+      const r = await this.http.request(url, { scope: "cloud",
         headers: { ...headers, authorization: "Bearer " + token },
         signal,
       });

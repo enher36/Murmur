@@ -10,10 +10,13 @@ function runtime() {
 
 export const isDesktop = () => !!runtime();
 
-export async function configureDesktop(server: string, token: string) {
+export async function configureDesktop(server: string, token: string, proxy?: Pick<import("./servers").ServerProfile, "proxyMode" | "proxyUrl">) {
   const ipc = runtime();
   if (!ipc) return;
-  await ipc.invoke("configure_server", { server, token });
+  await ipc.invoke("configure_server", {
+    server, token, proxyMode: proxy?.proxyMode ?? "direct",
+    ...(proxy?.proxyUrl && { proxyUrl: proxy.proxyUrl }),
+  });
 }
 
 export async function clearDesktop() {

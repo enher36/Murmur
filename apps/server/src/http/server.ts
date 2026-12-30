@@ -14,6 +14,7 @@ import { AsrQueue } from "../asr/queue.js";
 import { Translator } from "../translation/translator.js";
 import { asrRoutes } from "./asr.js";
 import { translationRoutes } from "./translation.js";
+import {proxyRoutes} from "./proxies.js";
 import { Admin } from "./admin.js";
 import { discover } from "./discover.js";
 import { discoverySources, resolveSource } from "../scraping/discovery-source.js";
@@ -66,6 +67,7 @@ const errors: Record<string, number> = {
   UNSATISFIABLE: 416,
   RATE_LIMITED: 429,
   SOURCE_DISABLED: 503,
+  PROXY_NOT_FOUND:404, INVALID_PROXY:400, PROXY_AUTH_FAILED:502, PROXY_CONNECT_FAILED:502, PROXY_UNAVAILABLE:503,
   KEY_UNAVAILABLE: 503,
   UPSTREAM_TIMEOUT: 504,
   BODY_LIMIT: 413,
@@ -337,6 +339,10 @@ export function createHttpServer(app: App, admin = new Admin(app)) {
       }, dropTickets);
     if (/^asr\/jobs\/[^/]+\/translate$/.test(route))
       return translation(route, method, write ? await json(req) : {}, res, signal);
+    if (route.startsWith("admin/proxies")) {
+      if (session.role !== "admin") throw Error("FORBIDDEN");
+      return proxyRoutes(app,route,method,write ? await json(req):{},res,signal)
+    }
     if (route.startsWith("admin/asr/") || route.startsWith("asr/") || route.endsWith("/transcribe")) {
       if (route.startsWith("admin/") && session.role !== "admin") throw Error("FORBIDDEN");
       return asr(route, method, write ? await json(req) : {}, res, signal, url, user);

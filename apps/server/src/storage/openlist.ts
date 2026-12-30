@@ -43,7 +43,7 @@ export class OpenListStorageProvider implements StorageProvider {
     return "/" + [this.root, normalizeKey(key)].filter(Boolean).join("/");
   }
   private async post(route: string, body: object, signal?: AbortSignal) {
-    const res = await this.http.request(this.base + "/api/" + route, {
+    const res = await this.http.request(this.base + "/api/" + route, { scope: "cloud",
       method: "POST",
       privateOrigin: new URL(this.base).origin,
       headers: {
@@ -139,7 +139,7 @@ export class OpenListStorageProvider implements StorageProvider {
   async openRead(key: string, o: ReadOptions = {}) {
     for (let attempt = 0; ; attempt++) {
       const link = await this.resolveLink(key, o.signal);
-      const res = await this.http.request(link.url, {
+      const res = await this.http.request(link.url, { scope: "cloud",
         privateOrigin: new URL(this.base).origin,
         headers: { ...link.headers, ...readHeaders(o) },
         signal: o.signal,

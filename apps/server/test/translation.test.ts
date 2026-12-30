@@ -172,7 +172,7 @@ it("upgrades v3, protects admin routes and authenticates encrypted secrets", asy
   expect((await api(providers)).items).toContainEqual(p);
   const raw = new DatabaseSync(join(root, "test.db"), { readOnly: true });
   try {
-    expect(raw.prepare("pragma user_version").get()?.user_version).toBe(6);
+    expect(raw.prepare("pragma user_version").get()?.user_version).toBe(7);
     const row = raw.prepare("SELECT * FROM translation_providers WHERE id=?").get(p.id)!;
     const secret = {
       keyVersion: Number(row.key_version),

@@ -14,6 +14,14 @@ ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "apps/web/dist"
 OUTPUT = ROOT / "preview-captures"
 CASES = [
+    *[(f"{device}-proxies-{kind}{theme}", "代理与网络 · "+("新建代理" if kind else "分流规则"), "proxies","none",".proxy-admin .setting-row")
+      for device in ("mobile","tablet","desktop") for theme in ("dark","light") for kind in ("","modal-")],
+    ("mobile-settings-probe-light","全部测速","settings","none",".servers-panel"),
+    ("mobile-proxies-test-dark","代理连通性","proxies","none",".proxy-admin .setting-row"),
+    ("desktop-proxies-edit-light","编辑代理","proxies","none",".proxy-admin .setting-row"),
+    ("tablet-settings-light","服务器档案 · 浅色","settings","mini",".servers-panel"),
+    ("desktop-settings-modal-light","媒体桥代理","settings","none",".servers-panel"),
+    ("mobile-settings-modal-dark","新增档案","settings","none",".servers-panel"),
     *[(f"{device}-sources-{theme}", "源管理 · "+label, "sources", "mini", ".source-card")
       for device in ("mobile","tablet","desktop") for theme,label in (("dark","深色"),("light","浅色"))],
     ("mobile-source-scan-dark", "扫描进度", "sources", "none", ".source-card"),
@@ -40,7 +48,7 @@ CASES = [
       for device, theme, label in (("mobile","dark","深色"),("mobile","light","浅色"),("tablet","dark","深色"),
                                    ("desktop","light","浅色"))],
 ]
-ACCOUNT_SCENES = ("-users-", "-settings-", "-register-")
+ACCOUNT_SCENES = ("-proxies-","-users-", "-settings-", "-register-")
 
 
 class StaticHandler(SimpleHTTPRequestHandler):
@@ -78,7 +86,7 @@ def capture(browser, base):
         mobile = name.startswith("mobile")
         width, height = (390, 844) if mobile else (900, 1024) if name.startswith("tablet") else (1440, 900)
         theme = name.split("-")[-1]
-        params = urlencode(dict(preview=1, mobile=int(mobile), scene=scene, player=player, theme=theme))
+        params = urlencode(dict(preview=1, desktop=int(width==1440), mobile=int(mobile), scene=scene, player=player, theme=theme))
         page = browser.new_page(viewport=dict(width=width, height=height),
                                 reduced_motion="reduce", service_workers="block")
         errors = []
@@ -88,7 +96,24 @@ def capture(browser, base):
         page.locator(selector).first.wait_for(timeout=10000)
         page.wait_for_function("""theme => document.documentElement.dataset.theme === theme &&
             [...document.images].every(img => img.complete && img.naturalWidth > 0)""", arg=theme, timeout=8000)
-        if name == "mobile-source-scan-dark":
+        if "-modal-" in name:
+            page.get_by_role("button",name="新建代理" if scene=="proxies" else "新增档案").click()
+            page.locator("dialog[open] input[name=name]" if scene=="proxies" else "dialog[open] input[type=url]").first.wait_for()
+            if scene=="settings" and width==1440:
+                page.get_by_role("combobox",name="媒体桥代理").click()
+                page.get_by_role("option",name="自定义 HTTP(S) 代理").click()
+            assert page.locator("dialog[open]").evaluate("el=>el.scrollWidth<=el.clientWidth"),name
+        elif name=="mobile-settings-probe-light":
+            page.get_by_role("button",name="全部测速").click()
+            page.get_by_role("button",name="全部测速").wait_for()
+            assert page.locator(".servers-panel mark").filter(has_text="ms").count()==3
+        elif name=="mobile-proxies-test-dark":
+            page.get_by_role("button",name="测试连接").first.click()
+            page.get_by_text("42 ms").wait_for()
+        elif name=="desktop-proxies-edit-light":
+            page.get_by_role("button",name="编辑").nth(1).click()
+            page.locator("dialog[open] input[name=clearPassword]").wait_for()
+        elif name == "mobile-source-scan-dark":
             card = page.locator(".source-card").first
             card.get_by_role("button", name="测试连接").click()
             page.get_by_text("连接正常", exact=False).first.wait_for()
@@ -123,7 +148,11 @@ def capture(browser, base):
         account = any(part in name for part in ACCOUNT_SCENES)
         if "source" in name or account:
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
-        full = account and "register" not in name and name not in ("desktop-users-invite-dark", "mobile-users-create-light")
+        full = account and "-edit-" not in name and "-modal-" not in name and "register" not in name and name not in ("desktop-users-invite-dark", "mobile-users-create-light")
+        if full and scene in ("proxies","settings"):
+            # Keep fixed navigation and playback controls at the end of long captures.
+            page.set_viewport_size(dict(width=width,height=max(height,page.evaluate("document.documentElement.scrollHeight"))))
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),name
         page.screenshot(path=OUTPUT / (name + ".png"), animations="disabled", full_page=full)
         if name == "mobile-source-scan-dark":
             card.get_by_role("button", name="取消扫描").click()

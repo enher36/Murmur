@@ -3,8 +3,8 @@ use bridge::Bridge;
 use tauri::{Manager, State};
 
 #[tauri::command]
-fn configure_server(state: State<'_, Bridge>, server: String, token: String) -> Result<(), String> {
-    state.configure(server, token)
+fn configure_server(state: State<'_, Bridge>, server: String, token: String, proxy_mode: Option<String>, proxy_url: Option<String>) -> Result<(), String> {
+    state.configure(server, token, proxy_mode, proxy_url)
 }
 
 #[tauri::command]

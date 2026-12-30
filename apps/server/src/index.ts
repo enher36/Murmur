@@ -24,7 +24,10 @@ export async function bootstrap(config = loadConfig(), initialize?: (db: Awaited
     if (config.singleUser && db.accounts.needsSetup())
       await db.accounts.setup("owner", randomToken());
     const registry = builtins(config.roots, config.asmroneBaseUrls),
-      http = new SafeHttpClient(config.allowPrivateHosts, config.allowedHttpsPorts, config.allowFakeIp);
+      http = new SafeHttpClient(
+        config.allowPrivateHosts, config.allowedHttpsPorts, config.allowFakeIp,
+        (scope, _url, allowed) => db.proxies.resolve(scope, config, allowed),
+      );
     db.sources.onInvalidate = (id) => {
       void registry.dispose(id).catch(() => {});
     };

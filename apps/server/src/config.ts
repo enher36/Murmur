@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { delimiter, isAbsolute } from "node:path";
 import { z } from "zod";
+import { parseProxy } from "./security/proxy.js";
 const envSchema = z.object({
   MURMUR_DLSITE_BASE_URL: z.url().optional(),
   MURMUR_ASMRONE_BASE_URLS: z
@@ -37,6 +38,7 @@ const envSchema = z.object({
   MURMUR_DB: z.string().min(1).default("data/murmur.sqlite"),
   MURMUR_ADMIN_USER: z.string().trim().min(1).optional(),
   MURMUR_ADMIN_PASSWORD: z.string().min(1).optional(),
+  MURMUR_PROXY_URL: z.string().optional(),
   MURMUR_MASTER_KEY: z.string().optional(),
   MURMUR_MASTER_KEY_FILE: z.string().optional(),
   MURMUR_KEY_VERSION: z.coerce.number().int().positive().default(1),
@@ -69,6 +71,7 @@ export function loadConfig(env?: NodeJS.ProcessEnv) {
   const roots = e.MURMUR_LOCAL_ROOTS.split(delimiter).filter(Boolean);
   if (!roots.every(isAbsolute)) throw Error("INVALID_ROOT");
   return {
+    proxy: e.MURMUR_PROXY_URL ? parseProxy(e.MURMUR_PROXY_URL) : undefined,
     dlsiteBaseUrl: e.MURMUR_DLSITE_BASE_URL,
     asmroneBaseUrls:
       e.MURMUR_ASMRONE_BASE_URLS ??

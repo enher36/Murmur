@@ -45,7 +45,7 @@ export async function complete(
     let delay = retryDelay(undefined, attempt);
     const timeout = AbortSignal.timeout(60000);
     try {
-      const res = await http.request(endpoint(p), {
+      const res = await http.request(endpoint(p), { scope: "translation",
         method: "POST",
         headers,
         body,

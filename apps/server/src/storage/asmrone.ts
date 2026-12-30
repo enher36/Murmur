@@ -159,6 +159,7 @@ export class AsmrOneStorageProvider implements StorageProvider {
       if (!node?.mediaStreamUrl || node.hash !== first.node?.hash || node.type === "folder")
         throw new StorageError(404);
       const res = await this.client.openMediaStream(node.mediaStreamUrl, {
+        scope: "asmrone",
         signal: o.signal,
         headers: readHeaders(o),
       });

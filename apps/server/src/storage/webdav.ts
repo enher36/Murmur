@@ -46,7 +46,7 @@ export class WebDAVStorageProvider implements StorageProvider {
   private async props(key: string, depth: 0 | 1, signal?: AbortSignal) {
     const url = new URL(encoded(key) + (depth && key ? "/" : ""), this.base);
     const res = check(
-      await this.http.request(url, {
+      await this.http.request(url, { scope: "cloud",
         method: "PROPFIND",
         privateOrigin: new URL(this.base).origin,
         headers: { ...this.headers, depth: String(depth), "content-type": "application/xml" },
@@ -124,7 +124,7 @@ export class WebDAVStorageProvider implements StorageProvider {
   }
   async openRead(key: string, o: ReadOptions = {}) {
     return asStream(
-      await this.http.request(new URL(encoded(key), this.base), {
+      await this.http.request(new URL(encoded(key), this.base), { scope: "cloud",
         privateOrigin: new URL(this.base).origin,
         headers: { ...this.headers, ...readHeaders(o) },
         signal: o.signal,

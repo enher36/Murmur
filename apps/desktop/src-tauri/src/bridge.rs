@@ -26,14 +26,13 @@ impl Ticket {
 
 #[derive(Default)]
 struct Session {
-    binding: Option<(String, String)>,
+    binding: Option<(String, String, Client)>,
     tickets: HashMap<String, Ticket>,
 }
 
 #[derive(Clone)]
 pub struct Bridge {
     host: String,
-    client: Client,
     session: Arc<Mutex<Session>>,
 }
 
@@ -79,16 +78,134 @@ fn valid_path(path: &str) -> bool {
     })
 }
 
+// reqwest's optional system-proxy feature would introduce additional crates.
+// Preserve its environment handling and read static Windows settings when unset.
+#[cfg(windows)]
+fn system_client(builder: reqwest::ClientBuilder) -> Result<reqwest::ClientBuilder, String> {
+    use std::{os::windows::process::CommandExt, process::Command};
+    if ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]
+        .iter()
+        .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()))
+    {
+        return Ok(builder);
+    }
+    let Some(root) = std::env::var_os("SystemRoot") else {
+        return Ok(builder);
+    };
+    let reg = std::path::PathBuf::from(root).join(r"System32\reg.exe");
+    let read = |name: &str| -> Option<String> {
+        let output = Command::new(&reg)
+            .creation_flags(0x08000000) // CREATE_NO_WINDOW
+            .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings", "/v", name])
+            .output().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        String::from_utf8_lossy(&output.stdout).lines().find_map(|line| {
+            let mut fields = line.split_whitespace();
+            if fields.next()? != name {
+                return None;
+            }
+            fields.next()?;
+            Some(fields.collect::<Vec<_>>().join(" "))
+        })
+    };
+    if read("ProxyEnable").as_deref() != Some("0x1") {
+        return Ok(builder);
+    }
+    let Some(server) = read("ProxyServer").filter(|s| !s.trim().is_empty()) else {
+        return Ok(builder);
+    };
+    let bypass = read("ProxyOverride").unwrap_or_default();
+    static_proxy(builder, &server, &bypass)
+}
+
+#[cfg(not(windows))]
+fn system_client(builder: reqwest::ClientBuilder) -> Result<reqwest::ClientBuilder, String> {
+    Ok(builder)
+}
+
+#[cfg(any(windows, test))]
+fn static_proxy(
+    mut builder: reqwest::ClientBuilder,
+    server: &str,
+    bypass: &str,
+) -> Result<reqwest::ClientBuilder, String> {
+    let exceptions = bypass.split(';').map(|s| s.trim().trim_start_matches("*."))
+        .collect::<Vec<_>>().join(",");
+    let use_local = bypass.split(';').any(|s| s.trim().eq_ignore_ascii_case("<local>"));
+    for entry in server.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+        let (scheme, address) = entry.split_once('=').unwrap_or(("", entry));
+        let scheme = scheme.to_ascii_lowercase();
+        if !matches!(scheme.as_str(), "" | "http" | "https") {
+            continue;
+        }
+        let address = if address.contains("://") {
+            address.to_owned()
+        } else {
+            format!("http://{address}")
+        };
+        let proxy = Url::parse(&address).map_err(|_| "Invalid system proxy")?;
+        if !matches!(proxy.scheme(), "http" | "https") || proxy.host().is_none() {
+            return Err("Invalid system proxy".into());
+        }
+        let rule = reqwest::Proxy::custom(move |url| {
+            let host = url.host_str()?;
+            let local = use_local && !host.contains('.') && !host.contains(':');
+            (!local && (scheme.is_empty() || url.scheme() == scheme)).then(|| proxy.clone())
+        }).no_proxy(reqwest::NoProxy::from_string(&exceptions));
+        builder = builder.proxy(rule);
+    }
+    Ok(builder)
+}
+
+#[test]
+fn system_proxy_formats() {
+    for server in ["localhost:7890", "http=localhost:8080;https=127.0.0.1:7890"] {
+        assert!(static_proxy(Client::builder(), server, "*.lan;<local>").unwrap().build().is_ok());
+    }
+    assert!(static_proxy(Client::builder(), "http://[", "").is_err());
+}
+
+fn media_client(mode: Option<&str>, proxy: Option<&str>) -> Result<Client, String> {
+    let builder = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10));
+    match mode.unwrap_or("direct") {
+        "direct" => builder.no_proxy(),
+        "system" => system_client(builder)?,
+        "custom" => {
+            let url = Url::parse(proxy.unwrap_or_default()).map_err(|_| "Invalid proxy")?;
+            if !matches!(url.scheme(), "http" | "https") || url.host().is_none()
+                || url.path() != "/" || url.query().is_some() || url.fragment().is_some()
+                || !url.username().is_empty() || url.password().is_some() {
+                return Err("Invalid proxy".into());
+            }
+            builder.proxy(reqwest::Proxy::all(url).map_err(|_| "Invalid proxy")?)
+        }
+        _ => return Err("Invalid proxy mode".into()),
+    }.build().map_err(|_| "Cannot initialize media client".into())
+}
+
+#[test]
+fn proxy_modes() {
+    for mode in [None, Some("direct"), Some("system")] {
+        assert!(media_client(mode, None).is_ok());
+    }
+    for url in ["http://localhost:7890", "https://proxy.example"] {
+        assert!(media_client(Some("custom"), Some(url)).is_ok());
+    }
+    for url in ["", "socks5://localhost", "http://x/?a", "https://user:pw@x"] {
+        assert!(media_client(Some("custom"), Some(url)).is_err());
+    }
+    assert!(media_client(Some("other"), None).is_err());
+}
+
 impl Bridge {
     pub async fn start() -> Result<Self, Box<dyn std::error::Error>> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let bridge = Self {
             host: listener.local_addr()?.to_string(),
-            client: Client::builder()
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(Duration::from_secs(10))
-                .build()?,
             session: Default::default(),
         };
         let router = Router::new()
@@ -102,7 +219,7 @@ impl Bridge {
         Ok(bridge)
     }
 
-    pub fn configure(&self, server: String, token: String) -> Result<(), String> {
+    pub fn configure(&self, server: String, token: String, mode: Option<String>, proxy: Option<String>) -> Result<(), String> {
         let url = Url::parse(&server).map_err(|_| "Invalid server")?;
         if !matches!(url.scheme(), "http" | "https")
             || url.host().is_none()
@@ -115,8 +232,9 @@ impl Bridge {
         {
             return Err("Invalid binding".into());
         }
+        let client = media_client(mode.as_deref(), proxy.as_deref())?;
         *self.session.lock().unwrap() = Session {
-            binding: Some((url.as_str().trim_end_matches('/').into(), token)),
+            binding: Some((url.as_str().trim_end_matches('/').into(), token, client)),
             tickets: HashMap::new(),
         };
         Ok(())
@@ -157,14 +275,14 @@ impl Bridge {
         Ok(format!("http://{}/media?ticket={key}", self.host))
     }
 
-    fn resolve(&self, key: &str) -> Option<(String, String)> {
+    fn resolve(&self, key: &str) -> Option<(String, String, Client)> {
         let session = self.session.lock().unwrap();
         let ticket = session
             .tickets
             .get(key)
             .filter(|t| t.valid(Instant::now()))?;
-        let (base, token) = session.binding.as_ref()?;
-        Some((format!("{base}{}", ticket.path), token.clone()))
+        let (base, token, client) = session.binding.as_ref()?;
+        Some((format!("{base}{}", ticket.path), token.clone(), client.clone()))
     }
 }
 
@@ -192,13 +310,13 @@ async fn media(
             return Err(StatusCode::FORBIDDEN);
         }
     }
-    let (url, token) = bridge
+    let (url, token, client) = bridge
         .resolve(&params.ticket)
         .ok_or(StatusCode::FORBIDDEN)?;
     let mut response = if method == Method::OPTIONS {
         StatusCode::NO_CONTENT.into_response()
     } else {
-        let mut request = bridge.client.request(method, url).bearer_auth(token);
+        let mut request = client.request(method, url).bearer_auth(token);
         for name in [RANGE, IF_RANGE] {
             if let Some(value) = headers.get(&name) {
                 request = request.header(name, value.clone());

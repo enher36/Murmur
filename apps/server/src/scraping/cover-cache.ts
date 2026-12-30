@@ -75,8 +75,8 @@ export class CoverCache {
   async local(p: StorageProvider, key: string, signal?: AbortSignal) {
     return this.save(await readFilePart(p, key, max, signal));
   }
-  async download(url: string, signal?: AbortSignal, privateOrigin = "") {
-    const r = check(await this.http.request(url, { signal, privateOrigin, timeout: 10000 }));
+  async download(url: string, signal?: AbortSignal, privateOrigin = "",scope:"asmrone"|"dlsite"="dlsite") {
+    const r = check(await this.http.request(url, { scope, signal, privateOrigin, timeout: 10000 }));
     return this.save(await bounded(r, max));
   }
 }

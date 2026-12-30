@@ -1,4 +1,4 @@
-import type { AdminUser, AuthSettings, DeviceSession, Invite, Work } from "@murmur/shared";
+import type { ProxyServers, AdminUser, AuthSettings, DeviceSession, Invite, Work } from "@murmur/shared";
 import type { Player } from "../player/engine";
 import { formatError, recordError } from "../errors";
 import type { Preview } from "./options";
@@ -171,6 +171,13 @@ export function createMock(options: Preview, fallback: typeof fetch): typeof fet
   }));
   let scanStart = 0;
   const account = accountState();
+  const proxies: ProxyServers={
+    items:[
+      {id:"office",name:"本机代理",protocol:"http",host:"127.0.0.1",port:7890,enabled:true,isDefault:true,hasAuth:false,updatedAt},
+      {id:"home",name:"家庭网关",protocol:"socks5",host:"192.168.1.2",port:1080,enabled:true,isDefault:false,hasAuth:true,updatedAt},
+      {id:"backup",name:"备用出口",protocol:"https",host:"proxy.example.com",port:443,enabled:false,isDefault:false,hasAuth:false,updatedAt}
+    ],envProxy:false,routing:{asmrone:"default",dlsite:"home",translation:"default",asr:"direct",cloud:"direct",bypassLocal:true}
+  }
   const progress = library.flatMap(w => w.resume ? [{...w.resume,positionMs:57000,completed:false,deviceId:"preview"}] : []);
   return async (input,init) => {
     const url = new URL(input instanceof Request ? input.url : String(input),"http://localhost");
@@ -179,6 +186,30 @@ export function createMock(options: Preview, fallback: typeof fetch): typeof fet
     const key = path.split("/").at(-1);
     const method = init?.method ?? (input instanceof Request ? input.method : "GET");
     const q = url.searchParams;
+    if(path==="/health"){
+      await new Promise(resolve=>setTimeout(resolve,url.hostname.startsWith("192.")?16:url.hostname.endsWith(".ts.net")?58:8))
+      return Response.json({ok:true})
+    }
+    if(path.startsWith("/admin/proxies")){
+      const id=path.split("/")[3],{password,clearPassword,...fields}=json(init)
+      if(method==="GET")return Response.json(proxies)
+      if(id==="routing")return Response.json(Object.assign(proxies.routing,fields))
+      if(key==="test")return Response.json({ok:true,status:200,latencyMs:42})
+      if(method==="DELETE"){
+        const target=proxies.items.find(p=>p.id===id)
+        proxies.items=proxies.items.filter(p=>p.id!==id)
+        for(const [scope,rule] of Object.entries(proxies.routing))
+          if(rule===id || (target?.isDefault && !proxies.envProxy && rule==="default"))
+            Object.assign(proxies.routing,{[scope]:"direct"})
+        return new Response(null,{status:204})
+      }
+      if(fields.enabled===false)fields.isDefault=false
+      if(fields.isDefault)proxies.items.forEach(p=>p.isDefault=false)
+      const item=proxies.items.find(p=>p.id===id)??{id:crypto.randomUUID(),updatedAt,hasAuth:false,...fields}
+      Object.assign(item,fields,{hasAuth:!!(fields.username||!clearPassword&&(password||item.hasAuth))})
+      if(!id)proxies.items.push(item)
+      return Response.json(item)
+    }
     if (path==="/auth/status") return Response.json({needsSetup:false,
       registrationMode:options.scene==="register" ? "invite" : "closed",singleUserMode:false});
     if (path==="/auth/me" && (options.scene.startsWith("auth") || options.scene==="register") || path==="/auth/login" && options.error)
@@ -279,7 +310,7 @@ export function createMock(options: Preview, fallback: typeof fetch): typeof fet
 
 export function activate(options: Preview, player: Player) {
   window.fetch = createMock(options,window.fetch.bind(window));
-  const scene = options.scene === "work" ? "work/"+works[0].id : options.scene === "users" ? "admin?tab=users" : options.scene;
+  const scene = options.scene === "work" ? "work/"+works[0].id : options.scene==="proxies"?"admin?tab=proxies":options.scene === "users" ? "admin?tab=users" : options.scene;
   history.replaceState(history.state,"","#"+scene);
   if (options.error || scene==="me" || options.player==="error") {
     recordError(formatError({status:401,data:failure},{source:"登录"}));

@@ -364,4 +364,24 @@ ALTER TABLE sessions ADD COLUMN created_at INTEGER;
 ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER;
 ALTER TABLE users ADD COLUMN created_at INTEGER;
 CREATE INDEX sessions_user ON sessions(user_id,expires_at);`,
+`CREATE TABLE proxy_servers (
+ id TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, name TEXT NOT NULL,
+ protocol TEXT NOT NULL CHECK(protocol IN ('http','https','socks5')),
+ host TEXT NOT NULL, port INTEGER NOT NULL CHECK(port BETWEEN 1 AND 65535),
+ username TEXT, key_version INTEGER, nonce BLOB CHECK(nonce IS NULL OR length(nonce)=12),
+ ciphertext BLOB, auth_tag BLOB CHECK(auth_tag IS NULL OR length(auth_tag)=16),
+ enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+ is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0,1)),
+ CHECK((key_version IS NULL AND nonce IS NULL AND ciphertext IS NULL AND auth_tag IS NULL)
+ OR (key_version IS NOT NULL AND nonce IS NOT NULL AND ciphertext IS NOT NULL AND auth_tag IS NOT NULL))
+) STRICT;
+CREATE UNIQUE INDEX default_proxy_server ON proxy_servers(is_default) WHERE is_default=1;
+CREATE TABLE proxy_routing (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ asmrone TEXT NOT NULL DEFAULT 'direct', dlsite TEXT NOT NULL DEFAULT 'direct',
+ translation TEXT NOT NULL DEFAULT 'direct', asr TEXT NOT NULL DEFAULT 'direct',
+ cloud TEXT NOT NULL DEFAULT 'direct',
+ bypass_local INTEGER NOT NULL DEFAULT 1 CHECK(bypass_local IN (0,1)), updated_at INTEGER NOT NULL
+) STRICT;
+INSERT INTO proxy_routing(id,updated_at) VALUES(1,unixepoch()*1000);`,
 ];

@@ -2,7 +2,7 @@ import { SafeHttpClient, readText } from "../security/ssrf.js";
 import { check } from "../storage/types.js";
 import { normalize, type MetadataScraper, type ScrapeCandidate } from "./types.js";
 export async function fetchMetadata(http: SafeHttpClient, url: string, signal?: AbortSignal) {
-  const r = await http.request(url, { signal, timeout: 10000 });
+  const r = await http.request(url, { scope: "dlsite", signal, timeout: 10000 });
   if (r.statusCode === 404) {
     r.destroy();
     return null;

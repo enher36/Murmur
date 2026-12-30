@@ -1,5 +1,6 @@
 import { Sources } from "./Sources";
 export { SourceForm, onlineConfig } from "./Sources";
+import { ProxyAdmin } from "./ProxyAdmin";
 import { AsrAdmin } from "./AsrAdmin";
 import { TranslationAdmin } from "./TranslationAdmin";
 import { UsersAdmin } from "./UsersAdmin";
@@ -83,15 +84,16 @@ function Job({ job: j, refresh }: { job: ScrapeJob; refresh: () => void }) {
     </section>
   );
 }
-const tabs = ["存储源","刮削任务","字幕翻译","语音识别","用户与权限"];
+const tabs = ["存储源","刮削任务","字幕翻译","语音识别","用户与权限","代理与网络"];
 export function Admin({ me, tab: initial }: { me?: string; tab?: string } = {}) {
   const jobs = useData("/scrape-jobs", () => all<ScrapeJob>("/scrape-jobs"), 5000);
-  const [tab, switchTab] = useState(initial === "users" ? "用户与权限" : "存储源");
+  const [tab, switchTab] = useState(initial === "proxies" ? "代理与网络" : initial === "users" ? "用户与权限" : "存储源");
   return (
     <>
       <h1>管理<span>中心</span></h1>
       <SegmentedTabs label="管理" items={tabs} value={tab} onChange={switchTab} />
       {tab === "用户与权限" && <UsersAdmin me={me} />}
+      {tab === "代理与网络" && <ProxyAdmin />}
       {tab === "语音识别" && <AsrAdmin />}
       {tab === "字幕翻译" && <TranslationAdmin />}
       {tab === "存储源" && <Sources embedded />}

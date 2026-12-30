@@ -8,7 +8,7 @@ import "./workbench.css";
 const scenes = [
   ["首页","home"],["在线发现","discover"],["媒体库","library"],["作品详情","work"],
   ["全屏播放 · 封面","home","cover"],["全屏播放 · 双语字幕","home","lyrics"],
-  ["我的与错误诊断","me"],["源管理","sources"],["管理后台","admin"],["用户与权限","users"],["账号与设备","settings"],
+  ["我的与错误诊断","me"],["源管理","sources"],["管理后台","admin"],["用户与权限","users"],["代理与网络","proxies"],["账号、设备与服务器","settings"],
   ["登录页","auth"],["登录报错态","auth-error"],["邀请码注册","register"],
   ["播放器报错态","home","error"],
 ];
@@ -23,6 +23,7 @@ function sceneUrl(index:number, theme:string, mobile?:boolean) {
   const [,scene,player="mini"] = scenes[index];
   const params = new URLSearchParams({preview:"1",scene,player,theme});
   if (mobile!==undefined) params.set("mobile",mobile?"1":"0");
+  if(!mobile&&scene==="settings")params.set("desktop","1");
   return "/?"+params;
 }
 

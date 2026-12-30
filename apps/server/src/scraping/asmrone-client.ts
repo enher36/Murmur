@@ -79,7 +79,7 @@ export class AsmrOneClient {
     for (const base of this.bases) {
       try {
         const res = check(
-          await this.http.request(base + "/api/" + path, { signal, method, timeout: 8000 }),
+          await this.http.request(base + "/api/" + path, { scope: "asmrone", signal, method, timeout: 8000 }),
         );
         return await consume(res, base);
       } catch (e) {
@@ -139,8 +139,8 @@ export class AsmrOneClient {
   }
   openMediaStream(
     url: string,
-    options: Pick<RequestOptions, "headers" | "method" | "signal"> = {},
+    options: Pick<RequestOptions, "headers" | "method" | "signal"> & {scope?:"asmrone"} = {},
   ) {
-    return this.http.request(url, { ...options, privateOrigin: this.mediaOrigin(url) });
+    return this.http.request(url, { scope: "asmrone", ...options, privateOrigin: this.mediaOrigin(url) });
   }
 }

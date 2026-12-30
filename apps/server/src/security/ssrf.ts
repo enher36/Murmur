@@ -2,7 +2,11 @@ import { lookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
 import ipaddr from "ipaddr.js";
+import { proxyRequest, type ResolvedProxy } from "./proxy.js";
+import type { ProxyScope } from "@murmur/shared";
 export type RequestOptions = {
+  scope?: ProxyScope;
+  proxy?: ResolvedProxy | null;
   method?: string;
   headers?: Record<string, string>;
   body?: string | Buffer;
@@ -17,8 +21,7 @@ const fakeIpV6 = ipaddr.IPv6.parseCIDR("2001:2::/48");
 export function validateAddress(address: string, allowed = false, allowFakeIp = false) {
   const ip = ipaddr.process(address),
     range = ip.range();
-  if (allowFakeIp && (ip instanceof ipaddr.IPv4 ? ip.match(fakeIpV4) : ip.match(fakeIpV6)))
-    return;
+  if (allowFakeIp && (ip instanceof ipaddr.IPv4 ? ip.match(fakeIpV4) : ip.match(fakeIpV6))) return;
   if (
     range === "unicast" &&
     (ip.kind() === "ipv4" || (ip.toByteArray()[0] & 224) === 32) &&
@@ -40,6 +43,9 @@ export class SafeHttpClient {
     allowPrivateHosts: string[] = [],
     private allowedHttpsPorts: number[] = [],
     private allowFakeIp = false,
+    private resolveProxy?: (scope: ProxyScope | undefined, url: URL, allowed: boolean) => ResolvedProxy | null,
+    private lookupHost: (host: string) => Promise<{ address: string; family: number }[]> = (host) =>
+      lookup(host, { all: true, verbatim: true }),
   ) {
     this.allow = new Set(allowPrivateHosts.map((x) => x.toLowerCase()));
   }
@@ -59,7 +65,7 @@ export class SafeHttpClient {
       body = opt.body;
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(opt.headers ?? {})) {
-      if (/^(host|connection|transfer-encoding|content-length|upgrade)$/i.test(k))
+      if (/^(proxy-authorization|host|connection|transfer-encoding|content-length|upgrade)$/i.test(k))
         throw Error("INVALID_HEADER");
       headers[k.toLowerCase()] = v;
     }
@@ -80,28 +86,37 @@ export class SafeHttpClient {
         /^(metadata|metadata\.google\.internal)\.?$/i.test(host)
       )
         throw Error("SSRF_BLOCKED");
-      const addresses = await lookup(host, { all: true, verbatim: true });
+      const proxy = opt.proxy === undefined ? this.resolveProxy?.(opt.scope, url, allowed) : opt.proxy;
+      const through = proxy && !(proxy.bypassLocal && allowed);
+      const literal = ipaddr.isValid(host);
+      if (literal) validateAddress(host, allowed);
+      if (!allowed && /(^|\.)(localhost|local|internal)\.?$/i.test(host)) throw Error("SSRF_BLOCKED");
+      // Always validate local DNS answers before tunnelling (blocks e.g. 127.0.0.1.nip.io
+      // even through a local SOCKS5/HTTP proxy), then forward the hostname to the proxy.
+      const addresses = literal ? [{ address: host, family: host.includes(":") ? 6 : 4 }] : await this.lookupHost(host);
       if (!addresses.length) throw Error("NO_ADDRESS");
-      const allowFakeIp = this.allowFakeIp === true && secure && !ipaddr.isValid(host);
+      const allowFakeIp = this.allowFakeIp && secure && !literal;
       for (const a of addresses) validateAddress(a.address, allowed, allowFakeIp);
       const a = addresses[0];
-      const res = await new Promise<http.IncomingMessage>((resolve, reject) => {
-        const req = (secure ? https : http).request(
-          url,
-          {
-            method,
-            headers: { ...headers, "accept-encoding": "identity" },
-            agent: false,
-            signal: opt.signal,
-            family: a.family,
-            lookup: (_host, _options, cb) => cb(null, a.address, a.family),
-          },
-          resolve,
-        );
-        req.setTimeout(opt.timeout ?? 30000, () => req.destroy(Error("UPSTREAM_TIMEOUT")));
-        req.on("error", reject);
-        req.end(body);
-      });
+      const res = through
+        ? await proxyRequest(proxy, url, opt, headers, method, body)
+        : await new Promise<http.IncomingMessage>((resolve, reject) => {
+            const req = (secure ? https : http).request(
+              url,
+              {
+                method,
+                headers: { ...headers, "accept-encoding": "identity" },
+                agent: false,
+                signal: opt.signal,
+                family: a.family,
+                lookup: (_host, _options, cb) => cb(null, a.address, a.family),
+              },
+              resolve,
+            );
+            req.setTimeout(opt.timeout ?? 30000, () => req.destroy(Error("UPSTREAM_TIMEOUT")));
+            req.on("error", reject);
+            req.end(body);
+          });
       if (
         opt.followRedirects === false ||
         ![301, 302, 303, 307, 308].includes(res.statusCode!) ||

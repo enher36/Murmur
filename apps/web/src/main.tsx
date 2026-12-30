@@ -13,64 +13,19 @@ import { Discover } from "./Discover";
 import { Sources } from "./Sources";
 import { HardDrive, Compass, House, LibraryBig, Heart, ListMusic, Server, Settings } from "lucide-react";
 import type { AuthStatus, User } from "@murmur/shared";
-import { api, base, bearer, session, notify, report } from "./api";
+import { api, base, session, report } from "./api";
 import { Home, Library, Detail } from "./Library";
 import { Lists } from "./Lists";
 import { Admin } from "./Admin";
 import { player } from "./player/engine";
 import { Panel } from "./player/Panel";
 import type { ErrorEntry } from "./errors";
-import { Diagnostics, ErrorBox, ErrorBoundary, Accordion, SegmentedTabs, Toast, Skeleton } from "./ui";
+import { Diagnostics, ErrorBox, ErrorBoundary, SegmentedTabs, Toast, Skeleton } from "./ui";
 import "./style.css";
 
-function Connection() {
-  const shell = useShell();
-  const form = (
-      <form
-        className="stack mt-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (preview) return;
-          const data = new FormData(e.currentTarget),
-            value = String(data.get("url")).trim();
-          if (value) {
-            if (!URL.canParse(value)) return notify("服务器地址无效");
-            const url = new URL(value);
-            if (
-              !/^https?:$/.test(url.protocol) ||
-              url.username ||
-              url.password ||
-              url.search ||
-              url.hash
-            )
-              return notify("请填写不含凭据和查询参数的 HTTP(S) 地址");
-          }
-          // A token belongs to one server/mode; never replay it after switching.
-          const nextMode = isMobile() || isDesktop() || data.has("bearer") ? "bearer" : "cookie";
-          if (value.replace(/\/+$/, "") !== base || nextMode !== "bearer") forgetToken();
-          localStorage.setItem("server", value.replace(/\/+$/, ""));
-          localStorage.setItem("mode", nextMode);
-          location.reload();
-        }}
-      >
-        <label>
-          {shell ? "Murmur 服务器地址" : "Server Base URL"}
-          <input type="url" name="url" defaultValue={base} required={isMobile()} placeholder={shell ? "http://192.168.1.2:3000" : "留空使用当前站点"} />
-        </label>
-        {shell && <button type="button" className="example" onClick={e=>{
-          const input = e.currentTarget.form!.elements.namedItem("url") as HTMLInputElement;
-          input.value="http://192.168.1.2:3000";
-          input.focus();
-        }}>填入局域网示例</button>}
-        <label>
-          <input type="checkbox" name="bearer" defaultChecked={bearer} disabled={isDesktop() || isMobile()} /> 使用 Bearer 模式
-        </label>
-        <small>跨域需要服务端允许当前来源。Bearer 模式下勾选「记住登录状态」会把令牌保存在本机，退出登录、令牌失效或更换服务器地址时自动清除；不勾选则只保存在内存中。</small>
-        <button className={shell && !base && isMobile() ? "primary" : ""}>保存并重新加载</button>
-      </form>
-  );
-  return shell ? form : <Accordion title="服务器与认证">{form}</Accordion>;
-}
+import { ServersPanel } from "./ServersPanel";
+import { bestFallback, activate, native } from "./servers";
+
 const nav = [
   ["home", "首页", House],
   ["discover", "发现", Compass],
@@ -141,7 +96,13 @@ function App() {
   }
   useEffect(() => {
     async function init() {
-      if (isMobile() && !base) return;
+      if (native && !base) return;
+      const fallback = await bestFallback();
+      if (fallback) {
+        activate(fallback.id);
+        location.reload();
+        return;
+      }
       const { status: next, user: me } = await restoreSession();
       if (me) login(me);
       setStatus(next);
@@ -169,7 +130,7 @@ function App() {
       <div className="auth">
         <section>
           {logo}
-          {isMobile() && !base ? <p>请先填写 Murmur 服务器地址并保存。</p> : error ? (
+          {native && !base ? <p>请先填写 Murmur 服务器地址并保存。</p> : error ? (
             <>
               <small>服务器 · {base || location.origin}</small>
               <ErrorBox error={error} retry={() => location.reload()} label="重新连接" />
@@ -179,7 +140,7 @@ function App() {
           ) : (
             <AuthPage setup={status.needsSetup} login={login} registrationMode={status.registrationMode} />
           )}
-          <Connection />
+          <ServersPanel />
         </section>
       </div>
     );
@@ -216,7 +177,7 @@ function App() {
           <>
             <h1>个人<span>设置</span></h1>{appearance}
             <AccountSettings user={user} server={base || location.origin} logout={logout} />
-            <Connection />
+            <ServersPanel />
             <Diagnostics />
           </>
         ) : (

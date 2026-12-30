@@ -97,7 +97,7 @@ export class AsrClient {
       signal.throwIfAborted();
       const deadline = AbortSignal.timeout(180000);
       try {
-        const res = await this.http.request(asrEndpoint(p.baseUrl), {
+        const res = await this.http.request(asrEndpoint(p.baseUrl), { scope: "asr",
           method: "POST", body, signal: AbortSignal.any([signal, deadline]),
           timeout: 180000, followRedirects: false,
           headers: {

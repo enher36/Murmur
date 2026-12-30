@@ -45,7 +45,7 @@ async function redirect(
       u.password
     )
       return;
-    const r = await app.http.request(u, {
+    const r = await app.http.request(u, { scope: "cloud",
       method: "HEAD",
       signal,
       privateOrigin: "",
