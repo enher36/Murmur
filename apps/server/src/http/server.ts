@@ -4,6 +4,7 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { extname } from "node:path";
+import ipaddr from "ipaddr.js";
 import { ZodError } from "zod";
 import * as api from "@murmur/shared";
 import { resolveInside } from "../security/path-guard.js";
@@ -156,6 +157,46 @@ async function serveWeb(root: string, path: string, res: ServerResponse, head: b
   if (head) res.end();
   else await pipeline(createReadStream(file), res);
 }
+function normalizeIp(value: string) {
+  const trimmed = value.trim().replace(/^\[|\]$/g, "");
+  if (!trimmed || !ipaddr.isValid(trimmed)) return "";
+  return ipaddr.process(trimmed).toString();
+}
+function isTrustedProxy(ip: string, rule: boolean | "private" | string[] | undefined) {
+  if (!rule || !ip || !ipaddr.isValid(ip)) return false;
+  const parsed = ipaddr.process(ip);
+  if (rule === "private" || rule === true) {
+    return ["loopback", "private", "uniqueLocal"].includes(parsed.range());
+  }
+  return rule.some((entry) => {
+    try {
+      if (entry.includes("/")) {
+        const cidr = ipaddr.parseCIDR(entry);
+        return parsed.kind() === cidr[0].kind() && parsed.match(cidr);
+      }
+      return parsed.toString() === ipaddr.process(entry).toString();
+    } catch {
+      return false;
+    }
+  });
+}
+export function clientIp(req: IncomingMessage, rule: boolean | "private" | string[] | undefined) {
+  const raw = req.socket.remoteAddress ?? "";
+  const remote = normalizeIp(raw) || raw;
+  if (!rule || !isTrustedProxy(remote, rule)) return remote;
+  const xff = req.headers["x-forwarded-for"];
+  const list = (Array.isArray(xff) ? xff.join(",") : xff ?? "")
+    .split(",")
+    .map(normalizeIp)
+    .filter(Boolean);
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (!isTrustedProxy(list[i], rule)) return list[i];
+  }
+  if (list.length) return list[0];
+  const real = req.headers["x-real-ip"];
+  const realIp = normalizeIp(Array.isArray(real) ? real[0] ?? "" : real ?? "");
+  return realIp || remote;
+}
 export function createHttpServer(app: App, admin = new Admin(app)) {
   const { accounts: a, library: l, metadata: m } = app.db;
   const translator = new Translator(app);
@@ -253,10 +294,12 @@ export function createHttpServer(app: App, admin = new Admin(app)) {
     )
       throw Error("FORBIDDEN");
     if (method === "POST" && (route === "auth/setup" || publicAuth)) {
-      const ip = req.socket.remoteAddress ?? "";
+      const remote = req.socket.remoteAddress ?? "";
+      const ip = clientIp(req, app.config.trustProxy);
       if (
         route === "auth/setup" &&
-        (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(ip) ||
+        (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(remote) ||
+          !["127.0.0.1", "::1"].includes(normalizeIp(ip)) ||
           (!app.config.origin && !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host)))
       )
         throw Error("FORBIDDEN");
@@ -312,8 +355,11 @@ export function createHttpServer(app: App, admin = new Admin(app)) {
     let session = token ? a.session(token) : undefined;
     const synthetic = !session;
     if (session)
-      a.touch(String(session.id), session.last_seen_at === null ? null : Number(session.last_seen_at),
-        req.socket.remoteAddress);
+      a.touch(
+        String(session.id),
+        session.last_seen_at === null ? null : Number(session.last_seen_at),
+        clientIp(req, app.config.trustProxy),
+      );
     else {
       const owner = singleUser();
       if (!owner) throw Error("UNAUTHORIZED");

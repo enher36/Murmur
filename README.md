@@ -16,7 +16,7 @@ Murmur 是自托管音频库和播放器。把本地目录、OpenList、WebDAV �
 | `apps/desktop` | Tauri v2、内存会话与 Rust 回环流服务 |
 | `apps/mobile` | Capacitor 6 Android / iOS 工程生成、同步与打包 |
 
-详见 [设计文档](DESIGN.md) 和 [React Native / Flutter 接入指南](docs/MOBILE_API.md)。
+详见 [设计文档](DESIGN.md)、[公网 VPS 生产部署指南](docs/DEPLOY.md) 和 [React Native / Flutter 接入指南](docs/MOBILE_API.md)。
 
 ## 快速开始
 

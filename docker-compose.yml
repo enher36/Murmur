@@ -1,9 +1,14 @@
 services:
   murmur:
+    # 推荐直接拉取 GitHub Actions 构建的多架构预编译镜像（支持 amd64 / arm64）
+    # 如需本地从源码构建，请使用：docker compose up -d --build
+    image: ${MURMUR_IMAGE:-ghcr.io/enher36/murmur:latest}
     build: .
     restart: unless-stopped
     ports:
-      - "127.0.0.1:3000:3000"
+      # 默认仅绑定本机回环，供宿主机 Caddy / Nginx 反向代理；
+      # 若纯局域网直连（无反代），可改为 "3000:3000"
+      - "${MURMUR_BIND:-127.0.0.1:3000}:3000"
     volumes:
       - ./data:/data
       - ./media:/media:ro
@@ -12,14 +17,21 @@ services:
       # 容器外无法使用回环初始化接口，首次启动从 .env 创建管理员。
       MURMUR_ADMIN_USER: ${MURMUR_ADMIN_USER:-admin}
       MURMUR_ADMIN_PASSWORD: ${MURMUR_ADMIN_PASSWORD:?Set MURMUR_ADMIN_PASSWORD in .env}
-      # 远程凭据加密需要固定的 Base64 主密钥，务必独立备份。
+      # 远程网盘、AI 与代理凭据加密需要固定的 32 字节 Base64 主密钥，务必独立备份。
       MURMUR_MASTER_KEY: ${MURMUR_MASTER_KEY:-}
-      MURMUR_CORS_ORIGINS: ${MURMUR_CORS_ORIGINS:-}
-      # HTTPS 反代时取消注释并填写浏览器实际访问的来源。
-      # MURMUR_ORIGIN: https://music.example.com
-      # 启用下方同网络服务后，在管理页使用 http://openlist:5244
-      # MURMUR_ALLOW_PRIVATE_HOSTS: openlist:5244
+      # 默认放行桌面端（Tauri）与移动端（Capacitor）接入；可按需在 .env 覆盖。
+      MURMUR_CORS_ORIGINS: ${MURMUR_CORS_ORIGINS:-http://tauri.localhost,https://tauri.localhost,tauri://localhost,https://localhost,capacitor://localhost}
+      # 公网 HTTPS 反代时务必在 .env 填写实际公开来源，并开启 MURMUR_TRUST_PROXY=true
+      MURMUR_ORIGIN: ${MURMUR_ORIGIN:-}
+      MURMUR_TRUST_PROXY: ${MURMUR_TRUST_PROXY:-false}
+      # 严禁在公网 VPS 开启单用户免登录模式
+      MURMUR_SINGLE_USER: ${MURMUR_SINGLE_USER:-false}
+      # 可选：全局回退代理 / 私有内网服务 / Fake-IP TUN 兼容
+      MURMUR_PROXY_URL: ${MURMUR_PROXY_URL:-}
+      MURMUR_ALLOW_PRIVATE_HOSTS: ${MURMUR_ALLOW_PRIVATE_HOSTS:-}
+      MURMUR_ALLOW_FAKE_IP: ${MURMUR_ALLOW_FAKE_IP:-false}
 
+  # 同网络 OpenList 示例：取消注释并在 .env 设置 MURMUR_ALLOW_PRIVATE_HOSTS=openlist:5244
   # openlist:
   #   image: openlistteam/openlist:latest
   #   restart: unless-stopped

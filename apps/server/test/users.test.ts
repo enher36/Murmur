@@ -304,3 +304,63 @@ it("creates an owner on first start when MURMUR_SINGLE_USER is set", async () =>
   await s.api("admin/users/" + owner.id, "PATCH", { password: "owner-pass" });
   expect(await s.login("owner", "owner-pass")).toBeTruthy();
 });
+
+it("resolves client IP from reverse proxy headers only when MURMUR_TRUST_PROXY is enabled", async () => {
+  // Default: ignore X-Forwarded-For spoofing.
+  const untrusted = await start();
+  const spoofed = await untrusted.api(
+    "auth/login",
+    "POST",
+    { login: "admin", password: "secret", deviceId: "d1" },
+    "",
+    200,
+    { "x-forwarded-for": "203.0.113.99" },
+  );
+  const s1 = (await untrusted.api("me/sessions", "GET", undefined, spoofed.token)).items;
+  expect(s1.find((x: { current: boolean }) => x.current).ip).toBe("127.0.0.1");
+
+  // Trusted proxy: extract rightmost untrusted IP, isolate rate-limit buckets, and still protect /auth/setup.
+  const trusted = await start({ MURMUR_TRUST_PROXY: "true" }, false);
+  await trusted.api(
+    "auth/setup",
+    "POST",
+    { login: "admin", password: "pw" },
+    "",
+    403,
+    { "x-forwarded-for": "198.51.100.7" },
+  );
+  await trusted.api("auth/setup", "POST", { login: "admin", password: "pw" }, "", 201);
+  const logged = await trusted.api(
+    "auth/login",
+    "POST",
+    { login: "admin", password: "pw", deviceId: "d2" },
+    "",
+    200,
+    { "x-forwarded-for": "1.1.1.1, 198.51.100.25, 172.18.0.2" },
+  );
+  const s2 = (await trusted.api("me/sessions", "GET", undefined, logged.token)).items;
+  expect(s2.find((x: { current: boolean }) => x.current).ip).toBe("198.51.100.25");
+
+  // Exhaust rate limit for 198.51.100.30 without blocking 198.51.100.31.
+  for (let i = 0; i < 20; i++)
+    await trusted.api("auth/login", "POST", { login: "admin", password: "bad", deviceId: "x" }, "", 401, {
+      "x-forwarded-for": "198.51.100.30",
+    });
+  await trusted.api("auth/login", "POST", { login: "admin", password: "bad", deviceId: "x" }, "", 429, {
+    "x-forwarded-for": "198.51.100.30",
+  });
+  await trusted.api("auth/login", "POST", { login: "admin", password: "pw", deviceId: "y" }, "", 200, {
+    "x-forwarded-for": "198.51.100.31",
+  });
+
+  // Docker Compose empty optional env defaults must not fail loadConfig.
+  const empty = loadConfig({
+    MURMUR_ORIGIN: "",
+    MURMUR_PROXY_URL: "",
+    MURMUR_MASTER_KEY: "",
+    MURMUR_TRUST_PROXY: "127.0.0.1,172.16.0.0/12",
+  });
+  expect(empty.origin).toBeUndefined();
+  expect(empty.proxy).toBeUndefined();
+  expect(empty.trustProxy).toEqual(["127.0.0.1", "172.16.0.0/12"]);
+});
